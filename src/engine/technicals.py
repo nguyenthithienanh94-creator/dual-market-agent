@@ -1,19 +1,15 @@
 """Pure Python OHLCV technical analysis & flow scanner with daily caching.
 
 Computes:
-- `MA20`, `MA50`
-- `RSI(14)` (Wilder smoothing / rolling standard fallback)
+- `MA20`, `MA50`, `MA200`
+- `Bollinger Bands (20, 2)` (`BB_UPPER`, `BB_MID`, `BB_LOWER`)
+- `RSI(14)` (Wilder smoothing)
 - `MACD(12, 26, 9)` (`macd`, `macd_signal`, `macd_hist`)
 - 20-session support/resistance zone (`support_20d`, `resistance_20d`)
 - `volume_ratio_20d` (latest volume / 20-session average volume)
 
-Classifies deterministic technical signal labels:
-- `Trên nền giá / Tích lũy`
-- `Quá bán (RSI < 30)`
-- `Quá mua (RSI > 70)`
-- `Gãy xu hướng (dưới MA50)`
-- `Thiếu dữ liệu`
-
+Supports multi-timeframe slicing (`1D`, `1W`, `1M`, `3M`, `6M`, `1Y`, `3Y`, `5Y`)
+while fetching sufficient history to compute `MA200` cleanly before slicing.
 Strict invariant: missing inputs stay `None` — never fabricated or set to 0.
 """
 
@@ -21,7 +17,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -37,6 +33,18 @@ SIGNAL_OVERSOLD = "Quá bán (RSI < 30)"
 SIGNAL_OVERBOUGHT = "Quá mua (RSI > 70)"
 SIGNAL_BREAKDOWN = "Gãy xu hướng (dưới MA50)"
 SIGNAL_MISSING = "Thiếu dữ liệu"
+
+# Timeframe -> (yfinance fetch period, approximate daily bars to display after computing indicators)
+TIMEFRAME_CONFIG: dict[str, tuple[str, int]] = {
+    "1D": ("1y", 2),
+    "1W": ("1y", 7),
+    "1M": ("1y", 22),
+    "3M": ("1y", 65),
+    "6M": ("2y", 130),
+    "1Y": ("2y", 252),
+    "3Y": ("5y", 756),
+    "5Y": ("10y", 1260),
+}
 
 HistoryFetcher = Callable[[str, str], pd.DataFrame]
 
@@ -62,6 +70,11 @@ class TechnicalSummary:
     resistance_20d: Optional[float]
     volume_ratio_20d: Optional[float]
     signal_label: str
+    ma200: Optional[float] = None
+    bb_upper: Optional[float] = None
+    bb_lower: Optional[float] = None
+    technical_score: Optional[float] = None
+    explanations: list[dict[str, str]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -82,12 +95,21 @@ def _find_latest_ohlcv_cache(
     symbol: str,
     market: str,
     cache_dir: Path,
+    fetch_period: str = "6mo",
 ) -> Optional[Path]:
     if not cache_dir.exists():
         return None
-    pattern = f"OHLCV_{_safe_filename(market)}_{_safe_filename(symbol)}_*.json"
+    safe_p = _safe_filename(fetch_period)
+    pattern = f"OHLCV_{_safe_filename(market)}_{_safe_filename(symbol)}_{safe_p}_*.json"
     candidates = sorted(cache_dir.glob(pattern), reverse=True)
-    return candidates[0] if candidates else None
+    if candidates:
+        return candidates[0]
+    # Backwards-compatible fallback to v2 cache naming without period suffix.
+    legacy = sorted(
+        cache_dir.glob(f"OHLCV_{_safe_filename(market)}_{_safe_filename(symbol)}_2*.json"),
+        reverse=True,
+    )
+    return legacy[0] if legacy else None
 
 
 def _read_cached_ohlcv(
@@ -96,8 +118,11 @@ def _read_cached_ohlcv(
     cache_dir: Path = DEFAULT_CACHE_DIR,
     ttl_days: int = DEFAULT_TTL_DAYS,
     now: Optional[datetime] = None,
+    fetch_period: str = "6mo",
 ) -> tuple[Optional[pd.DataFrame], Optional[str]]:
-    cache_file = _find_latest_ohlcv_cache(symbol, market, cache_dir=cache_dir)
+    cache_file = _find_latest_ohlcv_cache(
+        symbol, market, cache_dir=cache_dir, fetch_period=fetch_period
+    )
     if cache_file is None:
         return None, None
 
@@ -135,15 +160,17 @@ def _write_cached_ohlcv(
     source: str,
     cache_dir: Path = DEFAULT_CACHE_DIR,
     now: Optional[datetime] = None,
+    fetch_period: str = "6mo",
 ) -> Path:
     current_time = now or datetime.now(timezone.utc)
     if current_time.tzinfo is None:
         current_time = current_time.replace(tzinfo=timezone.utc)
 
     cache_dir.mkdir(parents=True, exist_ok=True)
+    safe_p = _safe_filename(fetch_period)
     path = (
         cache_dir
-        / f"OHLCV_{_safe_filename(market)}_{_safe_filename(symbol)}_{current_time.date().isoformat()}.json"
+        / f"OHLCV_{_safe_filename(market)}_{_safe_filename(symbol)}_{safe_p}_{current_time.date().isoformat()}.json"
     )
     serial = df.copy()
     serial["Date"] = pd.to_datetime(serial["Date"]).dt.strftime("%Y-%m-%d")
@@ -151,6 +178,7 @@ def _write_cached_ohlcv(
         "cached_at": current_time.isoformat(),
         "symbol": symbol.upper(),
         "market": market.upper(),
+        "period": fetch_period,
         "source": source,
         "rows": serial[["Date", "Open", "High", "Low", "Close", "Volume"]].to_dict(
             orient="records"
@@ -160,7 +188,7 @@ def _write_cached_ohlcv(
     return path
 
 
-def _default_yf_history(yf_symbol: str, period: str = "6mo") -> pd.DataFrame:
+def _default_yf_history(yf_symbol: str, period: str = "2y") -> pd.DataFrame:
     import yfinance as yf
 
     hist = yf.Ticker(yf_symbol).history(period=period, auto_adjust=False)
@@ -194,7 +222,7 @@ def _opt_float(value: Any, decimals: int = 2) -> Optional[float]:
 
 
 def add_technical_indicators(df: pd.DataFrame) -> pd.DataFrame:
-    """Append MA20, MA50, RSI(14), MACD(12,26,9), 20d S/R, and volume ratio columns."""
+    """Append MA20, MA50, MA200, Bollinger(20,2), RSI(14), MACD, 20d S/R, and volume ratio."""
     if df is None or df.empty:
         return pd.DataFrame()
 
@@ -206,6 +234,13 @@ def add_technical_indicators(df: pd.DataFrame) -> pd.DataFrame:
     close = out["Close"]
     out["MA20"] = close.rolling(window=20, min_periods=20).mean()
     out["MA50"] = close.rolling(window=50, min_periods=50).mean()
+    out["MA200"] = close.rolling(window=200, min_periods=200).mean()
+
+    # Bollinger Bands (20, 2)
+    std20 = close.rolling(window=20, min_periods=20).std()
+    out["BB_MID"] = out["MA20"]
+    out["BB_UPPER"] = out["MA20"] + 2.0 * std20
+    out["BB_LOWER"] = out["MA20"] - 2.0 * std20
 
     # RSI(14) using Wilder's exponential smoothing.
     delta = close.diff()
@@ -215,7 +250,6 @@ def add_technical_indicators(df: pd.DataFrame) -> pd.DataFrame:
     avg_loss = loss.ewm(alpha=1.0 / 14.0, min_periods=14, adjust=False).mean()
     rs = avg_gain / avg_loss.replace(0.0, float("nan"))
     rsi = 100.0 - (100.0 / (1.0 + rs))
-    # When avg_loss == 0 and avg_gain > 0 -> RSI = 100; both 0 -> 50.
     rsi = rsi.where(avg_loss != 0.0, other=100.0)
     rsi = rsi.where(~((avg_loss == 0.0) & (avg_gain == 0.0)), other=50.0)
     rsi = rsi.where(close.index >= 14, other=float("nan"))
@@ -260,6 +294,98 @@ def classify_technical_signal(
     return SIGNAL_MISSING
 
 
+def compute_technical_score(
+    last_close: Optional[float],
+    ma20: Optional[float],
+    ma50: Optional[float],
+    ma200: Optional[float],
+    rsi14: Optional[float],
+    macd_hist: Optional[float],
+) -> Optional[float]:
+    """Deterministic 0-100 technical health score; returns None if data is missing."""
+    parts: list[float] = []
+    if last_close is not None and ma20 is not None:
+        parts.append(80.0 if last_close >= ma20 else 35.0)
+    if last_close is not None and ma50 is not None:
+        parts.append(85.0 if last_close >= ma50 else 30.0)
+    if last_close is not None and ma200 is not None:
+        parts.append(85.0 if last_close >= ma200 else 35.0)
+    if rsi14 is not None:
+        if 45.0 <= rsi14 <= 65.0:
+            parts.append(85.0)
+        elif 30.0 <= rsi14 < 45.0 or 65.0 < rsi14 <= 72.0:
+            parts.append(62.0)
+        else:
+            parts.append(40.0)
+    if macd_hist is not None:
+        parts.append(78.0 if macd_hist > 0 else 42.0)
+    if not parts:
+        return None
+    return round(sum(parts) / len(parts), 1)
+
+
+def explain_technicals(
+    last_close: Optional[float],
+    ma20: Optional[float],
+    ma50: Optional[float],
+    ma200: Optional[float],
+    rsi14: Optional[float],
+    macd_hist: Optional[float],
+    volume_ratio_20d: Optional[float],
+) -> list[dict[str, str]]:
+    """Generate plain-Vietnamese beginner explanations for each technical indicator."""
+    items: list[dict[str, str]] = []
+
+    if last_close is not None and ma50 is not None:
+        above50 = last_close >= ma50
+        above200 = (last_close >= ma200) if ma200 is not None else None
+        if above50 and above200 is True:
+            reading = "Giá nằm trên cả MA50 và MA200 — cấu trúc xu hướng trung và dài hạn tích cực."
+            watch = "Theo dõi khả năng giữ vững vùng MA20/MA50 trong các nhịp rung lắc."
+        elif above50:
+            reading = "Giá đang nằm trên MA50 — xu hướng trung hạn giữ nhịp ổn định."
+            watch = "Quan sát phản ứng tại kháng cự 20 phiên gần nhất."
+        else:
+            reading = "Giá đang ở dưới MA50 — xu hướng trung hạn suy yếu."
+            watch = "Chờ giá tạo đáy cân bằng hoặc lấy lại MA50 kèm khối lượng cải thiện."
+        items.append({"indicator": "Xu hướng (MA20/MA50/MA200)", "reading": reading, "watch_next": watch})
+
+    if rsi14 is not None:
+        if rsi14 > 70:
+            reading = f"RSI(14) = {rsi14:.1f} (quá mua) — đà tăng mạnh nhưng dễ gặp nhịp chốt lời ngắn hạn."
+            watch = "Tránh mua đuổi giá cao; quan sát nhịp hạ nhiệt về vùng 55–65."
+        elif rsi14 < 30:
+            reading = f"RSI(14) = {rsi14:.1f} (quá bán) — áp lực bán ngắn hạn đang ở mức cao."
+            watch = "Kiểm tra xem có rủi ro cơ bản/tin xấu hay không trước khi kỳ vọng nhịp hồi kỹ thuật."
+        else:
+            reading = f"RSI(14) = {rsi14:.1f} (vùng cân bằng) — động lượng chưa quá nóng cũng chưa quá yếu."
+            watch = "Theo dõi hướng bứt phá của RSI vượt 60 hoặc rớt xuống dưới 40."
+        items.append({"indicator": "Động lượng RSI(14)", "reading": reading, "watch_next": watch})
+
+    if macd_hist is not None:
+        if macd_hist > 0:
+            reading = f"MACD Histogram dương ({macd_hist:+.3f}) — động lượng tăng đang chiếm ưu thế."
+            watch = "Theo dõi xem Histogram có tiếp tục mở rộng hay thu hẹp dần."
+        else:
+            reading = f"MACD Histogram âm ({macd_hist:+.3f}) — áp lực điều chỉnh ngắn hạn còn hiện hữu."
+            watch = "Quan sát tín hiệu Histogram thu hẹp dần về 0 để xác nhận suy yếu đà giảm."
+        items.append({"indicator": "MACD (12, 26, 9)", "reading": reading, "watch_next": watch})
+
+    if volume_ratio_20d is not None:
+        if volume_ratio_20d >= 1.5:
+            reading = f"Khối lượng gấp {volume_ratio_20d:.2f}x trung bình 20 phiên — dòng tiền tham gia nổi bật."
+            watch = "Xác nhận xem khối lượng lớn đi kèm nến tăng (tích cực) hay nến giảm (áp lực xả)."
+        elif volume_ratio_20d <= 0.65:
+            reading = f"Khối lượng chỉ bằng {volume_ratio_20d:.2f}x trung bình 20 phiên — giao dịch trầm lắng."
+            watch = "Chờ thanh khoản cải thiện khi giá tiếp cận vùng hỗ trợ/kháng cự."
+        else:
+            reading = f"Khối lượng ở mức bình thường ({volume_ratio_20d:.2f}x trung bình 20 phiên)."
+            watch = "Theo dõi sự đột biến khối lượng làm tín hiệu xác nhận xu hướng."
+        items.append({"indicator": "Dòng tiền / Khối lượng", "reading": reading, "watch_next": watch})
+
+    return items
+
+
 def summarize_technicals(
     symbol: str,
     market: str,
@@ -287,6 +413,11 @@ def summarize_technicals(
             resistance_20d=None,
             volume_ratio_20d=None,
             signal_label=SIGNAL_MISSING,
+            ma200=None,
+            bb_upper=None,
+            bb_lower=None,
+            technical_score=None,
+            explanations=[],
         )
 
     ind = add_technical_indicators(df) if "RSI14" not in df.columns else df
@@ -300,6 +431,9 @@ def summarize_technicals(
     last_close = _opt_float(last.get("Close"), 2)
     ma20 = _opt_float(last.get("MA20"), 2)
     ma50 = _opt_float(last.get("MA50"), 2)
+    ma200 = _opt_float(last.get("MA200"), 2)
+    bb_upper = _opt_float(last.get("BB_UPPER"), 2)
+    bb_lower = _opt_float(last.get("BB_LOWER"), 2)
     rsi14 = _opt_float(last.get("RSI14"), 2)
     macd = _opt_float(last.get("MACD"), 4)
     macd_signal = _opt_float(last.get("MACD_SIGNAL"), 4)
@@ -313,6 +447,23 @@ def summarize_technicals(
         ma20=ma20,
         ma50=ma50,
         rsi14=rsi14,
+    )
+    tech_score = compute_technical_score(
+        last_close=last_close,
+        ma20=ma20,
+        ma50=ma50,
+        ma200=ma200,
+        rsi14=rsi14,
+        macd_hist=macd_hist,
+    )
+    explanations = explain_technicals(
+        last_close=last_close,
+        ma20=ma20,
+        ma50=ma50,
+        ma200=ma200,
+        rsi14=rsi14,
+        macd_hist=macd_hist,
+        volume_ratio_20d=volume_ratio_20d,
     )
 
     return TechnicalSummary(
@@ -333,6 +484,11 @@ def summarize_technicals(
         resistance_20d=resistance_20d,
         volume_ratio_20d=volume_ratio_20d,
         signal_label=signal,
+        ma200=ma200,
+        bb_upper=bb_upper,
+        bb_lower=bb_lower,
+        technical_score=tech_score,
+        explanations=explanations,
     )
 
 
@@ -342,6 +498,7 @@ def load_technicals(
     currency: str,
     data_mode: str = "auto",
     period: str = "6mo",
+    timeframe: Optional[str] = None,
     cache_dir: Path = DEFAULT_CACHE_DIR,
     ttl_days: int = DEFAULT_TTL_DAYS,
     force_refresh: bool = False,
@@ -350,8 +507,9 @@ def load_technicals(
 ) -> tuple[TechnicalSummary, pd.DataFrame]:
     """Load cached/live OHLCV data and compute technical summary + indicator DataFrame.
 
-    When `data_mode == "mock"` (and no custom `history_fetcher` is passed), returns
-    an empty DataFrame with `signal_label = "Thiếu dữ liệu"` rather than fabricating prices.
+    When `timeframe` is supplied (e.g. `"1M"`, `"6M"`, `"1Y"`, `"3Y"`, `"5Y"`),
+    fetches enough history to compute `MA200`, then slices the returned DataFrame
+    to the requested display window.
     """
     mode = (data_mode or "auto").strip().lower()
     if mode == "mock" and history_fetcher is None:
@@ -364,6 +522,13 @@ def load_technicals(
         )
         return summary, pd.DataFrame()
 
+    display_bars: Optional[int] = None
+    fetch_period = period
+    if timeframe is not None:
+        tf_key = timeframe.strip().upper()
+        if tf_key in TIMEFRAME_CONFIG:
+            fetch_period, display_bars = TIMEFRAME_CONFIG[tf_key]
+
     if not force_refresh:
         cached_df, cached_src = _read_cached_ohlcv(
             symbol=symbol,
@@ -371,24 +536,24 @@ def load_technicals(
             cache_dir=cache_dir,
             ttl_days=ttl_days,
             now=now,
+            fetch_period=fetch_period,
         )
         if cached_df is not None and cached_src is not None:
             ind_df = add_technical_indicators(cached_df)
-            return (
-                summarize_technicals(
-                    symbol=symbol,
-                    market=market,
-                    currency=currency,
-                    df=ind_df,
-                    source=cached_src,
-                ),
-                ind_df,
+            summary = summarize_technicals(
+                symbol=symbol,
+                market=market,
+                currency=currency,
+                df=ind_df,
+                source=cached_src,
             )
+            sliced = ind_df.tail(display_bars).reset_index(drop=True) if display_bars else ind_df
+            return summary, sliced
 
     fetcher = history_fetcher or _default_yf_history
     yf_sym = _yf_ticker_symbol(symbol, market)
     try:
-        raw_df = fetcher(yf_sym, period)
+        raw_df = fetcher(yf_sym, fetch_period)
         if raw_df is None or raw_df.empty:
             raise ValueError(f"No OHLCV rows returned for {yf_sym}")
         _write_cached_ohlcv(
@@ -398,18 +563,18 @@ def load_technicals(
             source="live:yfinance",
             cache_dir=cache_dir,
             now=now,
+            fetch_period=fetch_period,
         )
         ind_df = add_technical_indicators(raw_df)
-        return (
-            summarize_technicals(
-                symbol=symbol,
-                market=market,
-                currency=currency,
-                df=ind_df,
-                source="live:yfinance",
-            ),
-            ind_df,
+        summary = summarize_technicals(
+            symbol=symbol,
+            market=market,
+            currency=currency,
+            df=ind_df,
+            source="live:yfinance",
         )
+        sliced = ind_df.tail(display_bars).reset_index(drop=True) if display_bars else ind_df
+        return summary, sliced
     except Exception:
         return (
             summarize_technicals(

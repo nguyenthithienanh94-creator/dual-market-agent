@@ -96,7 +96,9 @@ class FundamentalMetrics(BaseModel):
     )
     pe_ratio: Optional[float] = None
     pb_ratio: Optional[float] = None
+    ev_ebitda: Optional[float] = None
     roe_pct: Optional[float] = None
+    roa_pct: Optional[float] = None
     net_margin_pct: Optional[float] = None
     revenue_growth_yoy_pct: Optional[float] = None
     eps_growth_yoy_pct: Optional[float] = None

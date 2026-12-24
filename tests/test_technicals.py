@@ -145,7 +145,7 @@ def test_macro_regime_evaluator_and_loader(tmp_path: Path) -> None:
             "as_of_date": "2026-12-24",
         },
     )
-    assert len(snap.global_indicators) == 5
+    assert len(snap.global_indicators) >= 8
     assert len(snap.vn_indicators) >= 4
     assert snap.regime in {"Risk-On", "Neutral", "Risk-Off"}
 

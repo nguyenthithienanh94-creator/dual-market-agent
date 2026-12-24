@@ -36,3 +36,7 @@ env/
 Thumbs.db
 .vscode/
 .idea/
+
+# Frontend build & dependencies
+frontend/node_modules/
+frontend/dist/

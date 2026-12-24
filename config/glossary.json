@@ -1,0 +1,89 @@
+{
+  "schema_version": "1.0",
+  "terms": {
+    "PE": {
+      "title": "P/E (Price-to-Earnings)",
+      "short": "Giá cổ phiếu chia cho lợi nhuận trên mỗi cổ phiếu (EPS).",
+      "detail": "Cho biết nhà đầu tư đang sẵn sàng trả bao nhiêu đồng cho 1 đồng lợi nhuận hàng năm của doanh nghiệp. P/E quá cao có thể phản ánh kỳ vọng tăng trưởng lớn nhưng biên an toàn mỏng hơn.",
+      "example": "Nếu giá cổ phiếu là 100.000 VND và EPS là 5.000 VND thì P/E = 20 lần."
+    },
+    "PB": {
+      "title": "P/B (Price-to-Book)",
+      "short": "Giá cổ phiếu chia cho giá trị sổ sách (tài sản ròng) trên mỗi cổ phiếu.",
+      "detail": "Rất hữu ích khi đánh giá ngân hàng, bất động sản hoặc doanh nghiệp có tài sản hữu hình lớn. P/B < 1 đôi khi là giá rẻ, nhưng cũng có thể phản ánh ROE thấp hoặc rủi ro tài sản.",
+      "example": "Ngân hàng đầu ngành có ROE ~20% thường giao dịch ở mức P/B từ 2.0–3.0 lần."
+    },
+    "ROE": {
+      "title": "ROE (Return on Equity)",
+      "short": "Tỷ suất lợi nhuận ròng trên vốn chủ sở hữu (%).",
+      "detail": "Đo lường hiệu quả sử dụng tiền của cổ đông. ROE duy trì trên 15% trong nhiều năm mà không cần vay nợ quá cao thường là dấu hiệu của doanh nghiệp có lợi thế cạnh tranh.",
+      "example": "ROE = 20% nghĩa là cứ 100 đồng vốn chủ sở hữu tạo ra 20 đồng lợi nhuận ròng mỗi năm."
+    },
+    "ROA": {
+      "title": "ROA (Return on Assets)",
+      "short": "Tỷ suất lợi nhuận ròng trên tổng tài sản (%).",
+      "detail": "Giúp kiểm tra xem ROE cao là do kinh doanh hiệu quả thật hay chỉ nhờ vay nợ đòn bẩy lớn.",
+      "example": "Doanh nghiệp ít nợ thường có ROA và ROE gần nhau hơn so với doanh nghiệp vay nợ cao."
+    },
+    "DE": {
+      "title": "Debt/Equity (Nợ vay / Vốn chủ sở hữu)",
+      "short": "Mức độ sử dụng đòn bẩy tài chính của doanh nghiệp.",
+      "detail": "Tỷ lệ Debt/Equity > 1.5–2.0 (trừ nhóm tài chính/ngân hàng đặc thù) cho thấy áp lực lãi vay cao, dễ tổn thương khi lãi suất tăng hoặc doanh thu suy giảm.",
+      "example": "Debt/Equity = 0.5 nghĩa là tổng nợ vay bằng một nửa vốn chủ sở hữu."
+    },
+    "CURRENT_RATIO": {
+      "title": "Current Ratio (Hệ số thanh toán ngắn hạn)",
+      "short": "Tài sản ngắn hạn chia cho nợ ngắn hạn.",
+      "detail": "Dưới 1.0 là cảnh báo thanh khoản ngắn hạn — doanh nghiệp có thể gặp áp lực dòng tiền nếu cần trả nợ đến hạn.",
+      "example": "Current Ratio = 1.5 nghĩa là có 1.5 đồng tài sản ngắn hạn cho mỗi 1 đồng nợ ngắn hạn."
+    },
+    "EXPENSE_RATIO": {
+      "title": "Expense Ratio (Phí quản lý ETF)",
+      "short": "Chi phí quản lý thường niên tính theo % tài sản quỹ ETF.",
+      "detail": "Phí này được trừ âm thầm vào giá trị quỹ mỗi ngày. Với đầu tư dài hạn, chênh lệch 0.03% (như VOO) so với 0.8% có thể tạo ra khác biệt rất lớn sau 10–20 năm.",
+      "example": "Phí 0.03%/năm tương đương 3 USD/năm cho mỗi 10.000 USD đầu tư."
+    },
+    "MA20_MA50_MA200": {
+      "title": "MA20 / MA50 / MA200 (Đường trung bình động)",
+      "short": "Giá đóng cửa trung bình của 20, 50 và 200 phiên gần nhất.",
+      "detail": "MA20 phản ánh xu hướng ngắn hạn (~1 tháng), MA50 là xu hướng trung hạn (~1 quý) và MA200 là xu hướng dài hạn (~1 năm). Giá nằm trên MA50/MA200 thường cho thấy cấu trúc xu hướng khỏe hơn.",
+      "example": "Khi giá rớt xuống dưới MA50 kèm khối lượng lớn, xu hướng trung hạn bị suy yếu."
+    },
+    "RSI14": {
+      "title": "RSI (14) — Chỉ số sức mạnh tương đối",
+      "short": "Đo động lượng tăng/giảm giá trong 14 phiên trên thang 0–100.",
+      "detail": "RSI > 70 thường là vùng quá mua (dễ rung lắc ngắn hạn), RSI < 30 là vùng quá bán (có thể có nhịp hồi kỹ thuật, nhưng cần kiểm tra xem doanh nghiệp có tin xấu cơ bản không).",
+      "example": "RSI = 55–65 trong xu hướng tăng cho thấy động lượng khỏe nhưng chưa quá nóng."
+    },
+    "MACD": {
+      "title": "MACD (12, 26, 9)",
+      "short": "Chênh lệch giữa đường EMA12 và EMA26 kèm đường tín hiệu EMA9.",
+      "detail": "Histogram MACD dương và mở rộng cho thấy đà tăng đang mạnh lên; cắt xuống dưới đường tín hiệu cảnh báo động lượng suy yếu.",
+      "example": "MACD cắt lên Signal khi giá vượt nền tích lũy là tín hiệu xác nhận động lượng."
+    },
+    "BOLLINGER": {
+      "title": "Bollinger Bands (20, 2)",
+      "short": "Dải biến động gồm MA20 ở giữa và ±2 độ lệch chuẩn ở hai biên.",
+      "detail": "Khi hai dải thu hẹp (squeeze), giá đang tích lũy chặt và sắp có biến động mạnh. Giá chạm biên trên/dưới liên tục cho thấy biên độ dao động đang kéo căng.",
+      "example": "Giá vượt biên trên kèm khối lượng gấp 1.5x trung bình 20 phiên thường là tín hiệu breakout."
+    },
+    "MARKET_REGIME": {
+      "title": "Market Regime (Trạng thái vĩ mô thị trường)",
+      "short": "Phân loại bối cảnh thị trường thành Risk-On, Neutral hoặc Risk-Off.",
+      "detail": "Tổng hợp từ lợi suất trái phiếu Mỹ (US10Y), chỉ số USD (DXY), biến động (VIX), xu hướng chỉ số lớn và dữ liệu kinh tế VN (GDP, PMI) để gợi ý mức độ thận trọng.",
+      "example": "Trong trạng thái Risk-Off, người mới thường ưu tiên giữ tỷ trọng tiền mặt tham khảo cao hơn."
+    },
+    "DATA_QUALITY": {
+      "title": "Data Quality & Confidence Level",
+      "short": "Đánh giá mức độ đầy đủ dữ liệu thực tế của mã cổ phiếu/ETF.",
+      "detail": "Hệ thống không bao giờ bịa số khi nguồn dữ liệu thiếu. Nếu thiếu chỉ số trọng yếu, mức độ tin cậy tự động hạ xuống Medium hoặc Low để cảnh báo bạn cần tự kiểm tra báo cáo tài chính gốc.",
+      "example": "VCB từ Yahoo Finance thường thiếu Debt/Equity (đặc thù ngành ngân hàng), nên hệ thống ghi nhận thiếu và hạ độ tin cậy xuống Medium."
+    },
+    "CONCENTRATION_RISK": {
+      "title": "Concentration Risk (Rủi ro tập trung danh mục)",
+      "short": "Đo lường mức độ phụ thuộc quá lớn vào một vài mã hoặc một ngành.",
+      "detail": "Dùng chỉ số HHI (tổng bình phương tỷ trọng) và tỷ trọng Top 3 mã lớn nhất. Danh mục dồn >60% vào 1–2 mã hoặc 1 ngành có rủi ro biến động mạnh hơn nhiều.",
+      "example": "Danh mục 5 mã mỗi mã 20% có HHI = 2000 (trung bình); 1 mã chiếm 80% có HHI > 6400 (tập trung rất cao)."
+    }
+  }
+}

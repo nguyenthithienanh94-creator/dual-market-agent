@@ -1,23 +1,21 @@
-"""Macro Pulse & deterministic Market Regime evaluator.
+"""Macro Pulse & deterministic Market Regime evaluator (v3).
 
 Combines:
-- Global/FX benchmarks from `yfinance` (cached daily in `data/raw/`):
-  `DXY` (`DX-Y.NYB`), `US10Y` (`^TNX`), `S&P 500` (`^GSPC`),
-  `VN-Index` (`^VNINDEX`), and `USD/VND` (`USDVND=X`).
-- Configurable Vietnam macro indicators (`GDP`, `IIP`, `PMI`, `CPI`) from
-  `config/macro_snapshot.json` with explicit `as_of_date`.
+- Global/FX market benchmarks from `yfinance` (cached daily in `data/raw/`):
+  `DXY`, `US10Y`, `SP500`, `NASDAQ`, `DOW`, `VIX`, `VNINDEX`, `USDVND`.
+- Configurable Global Macro (`Fed Funds`, `US CPI`, `US Core PCE`) and
+  Vietnam Macro (`GDP`, `CPI`, `PMI`, `IIP`, `Retail Sales`, `Export/Import`,
+  `Credit Growth`, `SBV Refinancing Rate`) from `config/macro_snapshot.json`
+  with explicit `data_status` (`actual` | `reference` | `unavailable`), source, and date.
 
-Evaluates Market Regime purely by Python rules:
-- `Risk-On`
-- `Neutral`
-- `Risk-Off`
-with suggested reference equity / cash allocation ranges (research only, not advice).
+Evaluates Market Regime purely by Python rules (`Risk-On` | `Neutral` | `Risk-Off`)
+with supporting factors, pressure factors, uncertainty level, and upcoming events.
 """
 
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -28,10 +26,13 @@ DEFAULT_CACHE_DIR = PROJECT_ROOT / "data" / "raw"
 DEFAULT_TTL_DAYS = 1
 
 GLOBAL_BENCHMARKS: dict[str, dict[str, str]] = {
+    "VNINDEX": {"ticker": "^VNINDEX", "label": "VN-Index", "unit": "điểm"},
+    "SP500": {"ticker": "^GSPC", "label": "S&P 500", "unit": "điểm"},
+    "NASDAQ": {"ticker": "^IXIC", "label": "Nasdaq Composite", "unit": "điểm"},
+    "DOW": {"ticker": "^DJI", "label": "Dow Jones", "unit": "điểm"},
     "DXY": {"ticker": "DX-Y.NYB", "label": "DXY (US Dollar Index)", "unit": "điểm"},
     "US10Y": {"ticker": "^TNX", "label": "US 10Y Treasury Yield", "unit": "%"},
-    "SP500": {"ticker": "^GSPC", "label": "S&P 500", "unit": "điểm"},
-    "VNINDEX": {"ticker": "^VNINDEX", "label": "VN-Index", "unit": "điểm"},
+    "VIX": {"ticker": "^VIX", "label": "VIX (Chỉ số biến động)", "unit": "điểm"},
     "USDVND": {"ticker": "USDVND=X", "label": "Tỷ giá USD/VND", "unit": "VND"},
 }
 
@@ -48,6 +49,7 @@ class MacroIndicator:
     as_of_date: Optional[str]
     source: str
     note: str = ""
+    data_status: str = "actual"  # "actual" | "reference" | "unavailable"
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -65,6 +67,11 @@ class MacroSnapshot:
     vn_indicators: list[MacroIndicator]
     vn_macro_as_of: str
     vn_macro_source: str
+    global_macro_config: list[MacroIndicator] = field(default_factory=list)
+    supporting_factors: list[str] = field(default_factory=list)
+    pressure_factors: list[str] = field(default_factory=list)
+    uncertainty_level: str = "Trung bình"
+    economic_events: list[dict[str, str]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -74,11 +81,42 @@ class MacroSnapshot:
             "suggested_cash_pct": self.suggested_cash_pct,
             "summary": self.summary,
             "drivers": list(self.drivers),
+            "supporting_factors": list(self.supporting_factors),
+            "pressure_factors": list(self.pressure_factors),
+            "uncertainty_level": self.uncertainty_level,
             "global_indicators": [x.to_dict() for x in self.global_indicators],
+            "global_macro_config": [x.to_dict() for x in self.global_macro_config],
             "vn_indicators": [x.to_dict() for x in self.vn_indicators],
             "vn_macro_as_of": self.vn_macro_as_of,
             "vn_macro_source": self.vn_macro_source,
+            "economic_events": list(self.economic_events),
         }
+
+
+def _parse_config_section(
+    section: dict[str, Any],
+    default_as_of: str,
+) -> list[MacroIndicator]:
+    indicators: list[MacroIndicator] = []
+    for key, item in section.items():
+        val = item.get("value")
+        num = float(val) if isinstance(val, (int, float)) else None
+        note_parts = [str(item.get("period", "")).strip(), str(item.get("note", "")).strip()]
+        status = str(item.get("data_status", "reference" if num is not None else "unavailable"))
+        indicators.append(
+            MacroIndicator(
+                key=key,
+                label=str(item.get("label", key)),
+                value=num,
+                change_1d_pct=None,
+                unit=str(item.get("unit", "")),
+                as_of_date=default_as_of,
+                source=str(item.get("source", "config:macro_snapshot.json")),
+                note=" · ".join(p for p in note_parts if p),
+                data_status=status,
+            )
+        )
+    return indicators
 
 
 def load_vn_macro_config(
@@ -88,24 +126,20 @@ def load_vn_macro_config(
     raw = json.loads(config_path.read_text(encoding="utf-8"))
     as_of_date = str(raw.get("as_of_date", "N/A"))
     source = str(raw.get("source", "config/macro_snapshot.json"))
-    indicators: list[MacroIndicator] = []
-    for key, item in raw.get("vn_macro", {}).items():
-        val = item.get("value")
-        num = float(val) if isinstance(val, (int, float)) else None
-        note_parts = [str(item.get("period", "")).strip(), str(item.get("note", "")).strip()]
-        indicators.append(
-            MacroIndicator(
-                key=key,
-                label=str(item.get("label", key)),
-                value=num,
-                change_1d_pct=None,
-                unit=str(item.get("unit", "")),
-                as_of_date=as_of_date,
-                source="config:macro_snapshot.json",
-                note=" · ".join(p for p in note_parts if p),
-            )
-        )
-    return indicators, as_of_date, source
+    vn_indicators = _parse_config_section(raw.get("vn_macro", {}), as_of_date)
+    return vn_indicators, as_of_date, source
+
+
+def load_macro_config_full(
+    config_path: Path = DEFAULT_MACRO_CONFIG_PATH,
+) -> tuple[list[MacroIndicator], list[MacroIndicator], list[dict[str, str]], str, str]:
+    raw = json.loads(config_path.read_text(encoding="utf-8"))
+    as_of_date = str(raw.get("as_of_date", "N/A"))
+    source = str(raw.get("source", "config/macro_snapshot.json"))
+    global_cfg = _parse_config_section(raw.get("global_macro", {}), as_of_date)
+    vn_cfg = _parse_config_section(raw.get("vn_macro", {}), as_of_date)
+    events = list(raw.get("economic_events", []))
+    return global_cfg, vn_cfg, events, as_of_date, source
 
 
 def _read_macro_cache(
@@ -173,18 +207,35 @@ def evaluate_market_regime(
     vn_indicators: list[MacroIndicator],
 ) -> tuple[str, int, str, str, str, list[str]]:
     """Classify Risk-On / Neutral / Risk-Off purely via Python rules."""
+    regime, score, eq_pct, cash_pct, summary, drivers, _, _, _ = _evaluate_regime_detailed(
+        global_indicators=global_indicators,
+        vn_indicators=vn_indicators,
+    )
+    return regime, score, eq_pct, cash_pct, summary, drivers
+
+
+def _evaluate_regime_detailed(
+    global_indicators: list[MacroIndicator],
+    vn_indicators: list[MacroIndicator],
+) -> tuple[str, int, str, str, str, list[str], list[str], list[str], str]:
     by_key = {ind.key: ind for ind in [*global_indicators, *vn_indicators]}
     score = 0
     drivers: list[str] = []
+    supporting: list[str] = []
+    pressures: list[str] = []
 
     us10y = by_key.get("US10Y")
     if us10y and us10y.value is not None:
         if us10y.value < 4.0:
             score += 1
-            drivers.append(f"Lợi suất US10Y ({us10y.value:.2f}%) ở mức dễ chịu (< 4.0%).")
+            msg = f"Lợi suất US10Y ({us10y.value:.2f}%) ở mức dễ chịu (< 4.0%)."
+            drivers.append(msg)
+            supporting.append(msg)
         elif us10y.value > 4.6:
             score -= 1
-            drivers.append(f"Lợi suất US10Y ({us10y.value:.2f}%) cao (> 4.6%), gây áp lực định giá.")
+            msg = f"Lợi suất US10Y ({us10y.value:.2f}%) cao (> 4.6%), gây áp lực định giá cổ phiếu."
+            drivers.append(msg)
+            pressures.append(msg)
         else:
             drivers.append(f"Lợi suất US10Y ({us10y.value:.2f}%) ở vùng trung tính (4.0%–4.6%).")
 
@@ -192,48 +243,89 @@ def evaluate_market_regime(
     if dxy and dxy.value is not None:
         if dxy.value < 102.0:
             score += 1
-            drivers.append(f"DXY ({dxy.value:.2f}) dịu lại (< 102), hỗ trợ dòng tiền tài sản rủi ro.")
+            msg = f"DXY ({dxy.value:.2f}) dịu lại (< 102), giảm áp lực tỷ giá thị trường mới nổi."
+            drivers.append(msg)
+            supporting.append(msg)
         elif dxy.value > 106.0:
             score -= 1
-            drivers.append(f"DXY ({dxy.value:.2f}) mạnh (> 106), tạo sức ép lên tỷ giá thị trường mới nổi.")
+            msg = f"DXY ({dxy.value:.2f}) mạnh (> 106), gây sức ép lên tỷ giá VND."
+            drivers.append(msg)
+            pressures.append(msg)
         else:
             drivers.append(f"DXY ({dxy.value:.2f}) ở vùng trung tính.")
+
+    vix = by_key.get("VIX")
+    if vix and vix.value is not None:
+        if vix.value < 18.0:
+            score += 1
+            msg = f"Chỉ số biến động VIX ({vix.value:.1f}) thấp (< 18), tâm lý thị trường ổn định."
+            drivers.append(msg)
+            supporting.append(msg)
+        elif vix.value > 25.0:
+            score -= 1
+            msg = f"Chỉ số biến động VIX ({vix.value:.1f}) tăng cao (> 25), rủi ro dao động mạnh."
+            drivers.append(msg)
+            pressures.append(msg)
 
     sp500 = by_key.get("SP500")
     if sp500 and sp500.change_1d_pct is not None:
         if sp500.change_1d_pct >= 0.5:
             score += 1
-            drivers.append(f"S&P 500 phiên gần nhất tích cực (+{sp500.change_1d_pct:.2f}%).")
+            msg = f"S&P 500 phiên gần nhất tích cực ({sp500.change_1d_pct:+.2f}%)."
+            drivers.append(msg)
+            supporting.append(msg)
         elif sp500.change_1d_pct <= -1.0:
             score -= 1
-            drivers.append(f"S&P 500 phiên gần nhất điều chỉnh mạnh ({sp500.change_1d_pct:.2f}%).")
+            msg = f"S&P 500 phiên gần nhất điều chỉnh mạnh ({sp500.change_1d_pct:+.2f}%)."
+            drivers.append(msg)
+            pressures.append(msg)
 
     vnindex = by_key.get("VNINDEX")
     if vnindex and vnindex.change_1d_pct is not None:
         if vnindex.change_1d_pct >= 0.5:
             score += 1
-            drivers.append(f"VN-Index phiên gần nhất tăng (+{vnindex.change_1d_pct:.2f}%).")
+            msg = f"VN-Index phiên gần nhất tăng ({vnindex.change_1d_pct:+.2f}%)."
+            drivers.append(msg)
+            supporting.append(msg)
         elif vnindex.change_1d_pct <= -1.0:
             score -= 1
-            drivers.append(f"VN-Index phiên gần nhất giảm ({vnindex.change_1d_pct:.2f}%).")
+            msg = f"VN-Index phiên gần nhất giảm ({vnindex.change_1d_pct:+.2f}%)."
+            drivers.append(msg)
+            pressures.append(msg)
 
     pmi = by_key.get("pmi")
     if pmi and pmi.value is not None:
         if pmi.value >= 50.0:
             score += 1
-            drivers.append(f"PMI Việt Nam ({pmi.value:.1f}) ≥ 50 — khu vực sản xuất mở rộng.")
+            msg = f"PMI Việt Nam ({pmi.value:.1f}) ≥ 50 — khu vực sản xuất mở rộng."
+            drivers.append(msg)
+            supporting.append(msg)
         else:
             score -= 1
-            drivers.append(f"PMI Việt Nam ({pmi.value:.1f}) < 50 — sản xuất thu hẹp.")
+            msg = f"PMI Việt Nam ({pmi.value:.1f}) < 50 — sản xuất thu hẹp."
+            drivers.append(msg)
+            pressures.append(msg)
 
     gdp = by_key.get("gdp_yoy_pct")
     if gdp and gdp.value is not None:
         if gdp.value >= 6.0:
             score += 1
-            drivers.append(f"Tăng trưởng GDP VN ({gdp.value:.1f}% YoY) tích cực (≥ 6.0%).")
+            msg = f"Tăng trưởng GDP VN ({gdp.value:.1f}% YoY) tích cực (≥ 6.0%)."
+            drivers.append(msg)
+            supporting.append(msg)
         elif gdp.value < 4.5:
             score -= 1
-            drivers.append(f"Tăng trưởng GDP VN ({gdp.value:.1f}% YoY) chậm (< 4.5%).")
+            msg = f"Tăng trưởng GDP VN ({gdp.value:.1f}% YoY) chậm (< 4.5%)."
+            drivers.append(msg)
+            pressures.append(msg)
+
+    available_live = sum(1 for g in global_indicators if g.value is not None)
+    if available_live < 3:
+        uncertainty = "Cao (thiếu nhiều dữ liệu benchmark live)"
+    elif supporting and pressures:
+        uncertainty = "Trung bình (tín hiệu đan xen giữa hỗ trợ và áp lực)"
+    else:
+        uncertainty = "Thấp (các tín hiệu vĩ mô tương đối đồng thuận)"
 
     if score >= 2:
         regime = "Risk-On"
@@ -263,7 +355,7 @@ def evaluate_market_regime(
     if not drivers:
         drivers.append("Thiếu dữ liệu vĩ mô live — đánh giá tạm ở mức trung tính.")
 
-    return regime, score, eq_pct, cash_pct, summary, drivers
+    return regime, score, eq_pct, cash_pct, summary, drivers, supporting, pressures, uncertainty
 
 
 def load_macro_snapshot(
@@ -280,7 +372,9 @@ def load_macro_snapshot(
     if current_time.tzinfo is None:
         current_time = current_time.replace(tzinfo=timezone.utc)
 
-    vn_indicators, vn_as_of, vn_source = load_vn_macro_config(config_path=config_path)
+    global_cfg, vn_indicators, events, vn_as_of, vn_source = load_macro_config_full(
+        config_path=config_path
+    )
     global_indicators: list[MacroIndicator] = []
     mode = (data_mode or "auto").strip().lower()
     fetcher = benchmark_fetcher or _default_benchmark_fetcher
@@ -297,6 +391,7 @@ def load_macro_snapshot(
                     as_of_date=None,
                     source="mock:disabled",
                     note="Chế độ DATA_MODE=mock không gọi benchmark live.",
+                    data_status="unavailable",
                 )
             )
             continue
@@ -316,6 +411,7 @@ def load_macro_snapshot(
                     unit=meta["unit"],
                     as_of_date=cached.get("as_of_date"),
                     source="cached:yfinance",
+                    data_status="actual",
                 )
             )
             continue
@@ -334,6 +430,7 @@ def load_macro_snapshot(
                     unit=meta["unit"],
                     as_of_date=data.get("as_of_date"),
                     source="live:yfinance",
+                    data_status="actual",
                 )
             )
         except Exception:
@@ -347,10 +444,21 @@ def load_macro_snapshot(
                     as_of_date=None,
                     source="unavailable",
                     note="Không lấy được dữ liệu từ yfinance.",
+                    data_status="unavailable",
                 )
             )
 
-    regime, regime_score, eq_pct, cash_pct, summary, drivers = evaluate_market_regime(
+    (
+        regime,
+        regime_score,
+        eq_pct,
+        cash_pct,
+        summary,
+        drivers,
+        supporting,
+        pressures,
+        uncertainty,
+    ) = _evaluate_regime_detailed(
         global_indicators=global_indicators,
         vn_indicators=vn_indicators,
     )
@@ -366,4 +474,9 @@ def load_macro_snapshot(
         vn_indicators=vn_indicators,
         vn_macro_as_of=vn_as_of,
         vn_macro_source=vn_source,
+        global_macro_config=global_cfg,
+        supporting_factors=supporting,
+        pressure_factors=pressures,
+        uncertainty_level=uncertainty,
+        economic_events=events,
     )

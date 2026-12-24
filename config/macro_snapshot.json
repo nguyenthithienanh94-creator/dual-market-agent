@@ -1,35 +1,143 @@
 {
-  "schema_version": "1.0",
+  "schema_version": "2.0",
   "as_of_date": "2026-12-24",
-  "source": "Cấu hình thủ công (người dùng có thể cập nhật trực tiếp theo kỳ công bố Tổng cục Thống kê / S&P Global)",
+  "source": "Cấu hình công bố định kỳ (GSO / SBV / FED / BEA — người dùng cập nhật theo kỳ công bố)",
+  "global_macro": {
+    "fed_funds_rate": {
+      "label": "Fed Funds Rate (Mục tiêu)",
+      "value": 4.25,
+      "unit": "%",
+      "period": "FOMC Q4/2026",
+      "data_status": "reference",
+      "source": "Federal Reserve (cấu hình)",
+      "note": "Lãi suất điều hành Mỹ — ảnh hưởng trực tiếp tới chi phí vốn toàn cầu và DXY."
+    },
+    "us_cpi_yoy_pct": {
+      "label": "US CPI (YoY)",
+      "value": 2.7,
+      "unit": "%",
+      "period": "Tháng 11/2026",
+      "data_status": "reference",
+      "source": "BLS (cấu hình)",
+      "note": "Lạm phát tiêu dùng Mỹ so với cùng kỳ năm trước."
+    },
+    "us_pce_yoy_pct": {
+      "label": "US Core PCE (YoY)",
+      "value": 2.8,
+      "unit": "%",
+      "period": "Tháng 11/2026",
+      "data_status": "reference",
+      "source": "BEA (cấu hình)",
+      "note": "Thước đo lạm phát ưa thích của Fed (mục tiêu dài hạn 2.0%)."
+    }
+  },
   "vn_macro": {
     "gdp_yoy_pct": {
       "label": "GDP Việt Nam (YoY)",
       "value": 6.8,
       "unit": "%",
-      "period": "Q4/2026 (tham chiếu)",
-      "note": "Cập nhật theo số liệu GSO mới nhất."
+      "period": "Q4/2026",
+      "data_status": "reference",
+      "source": "Tổng cục Thống kê (GSO)",
+      "note": "Tăng trưởng kinh tế thực — hỗ trợ nền tảng lợi nhuận doanh nghiệp."
     },
-    "iip_yoy_pct": {
-      "label": "IIP — Chỉ số sản xuất CN (YoY)",
-      "value": 8.4,
+    "cpi_yoy_pct": {
+      "label": "CPI Bình quân VN (YoY)",
+      "value": 3.4,
       "unit": "%",
-      "period": "Tháng 11/2026 (tham chiếu)",
-      "note": "Phản ánh đà sản xuất công nghiệp."
+      "period": "Tháng 11/2026",
+      "data_status": "reference",
+      "source": "Tổng cục Thống kê (GSO)",
+      "note": "Nằm trong mục tiêu kiểm soát lạm phát (< 4.5%)."
     },
     "pmi": {
       "label": "PMI Sản xuất Việt Nam",
       "value": 51.2,
       "unit": "điểm",
-      "period": "Tháng 11/2026 (tham chiếu)",
-      "note": "Trên 50 cho thấy khu vực sản xuất mở rộng."
+      "period": "Tháng 11/2026",
+      "data_status": "reference",
+      "source": "S&P Global",
+      "note": "Trên ngưỡng 50 cho thấy hoạt động sản xuất đang mở rộng."
     },
-    "cpi_yoy_pct": {
-      "label": "CPI Bình quân (YoY)",
-      "value": 3.4,
+    "iip_yoy_pct": {
+      "label": "IIP — Sản xuất CN (YoY)",
+      "value": 8.4,
       "unit": "%",
-      "period": "Tháng 11/2026 (tham chiếu)",
-      "note": "Trong vùng kiểm soát mục tiêu lạm phát."
+      "period": "Tháng 11/2026",
+      "data_status": "reference",
+      "source": "Tổng cục Thống kê (GSO)",
+      "note": "Phản ánh đà hồi phục của khu vực công nghiệp."
+    },
+    "retail_sales_yoy_pct": {
+      "label": "Tổng mức bán lẻ hàng hóa (YoY)",
+      "value": 8.8,
+      "unit": "%",
+      "period": "11T/2026",
+      "data_status": "reference",
+      "source": "Tổng cục Thống kê (GSO)",
+      "note": "Đo lường sức cầu tiêu dùng nội địa (liên quan nhóm bán lẻ như MWG)."
+    },
+    "export_growth_yoy_pct": {
+      "label": "Tăng trưởng Xuất khẩu (YoY)",
+      "value": 14.2,
+      "unit": "%",
+      "period": "11T/2026",
+      "data_status": "reference",
+      "source": "Tổng cục Hải quan",
+      "note": "Động lực tăng trưởng ngoại thương và nguồn cung ngoại tệ."
+    },
+    "import_growth_yoy_pct": {
+      "label": "Tăng trưởng Nhập khẩu (YoY)",
+      "value": 16.0,
+      "unit": "%",
+      "period": "11T/2026",
+      "data_status": "reference",
+      "source": "Tổng cục Hải quan",
+      "note": "Nhập khẩu nguyên vật liệu tăng thường đi trước đơn hàng sản xuất."
+    },
+    "credit_growth_ytd_pct": {
+      "label": "Tăng trưởng Tín dụng (YTD)",
+      "value": 11.9,
+      "unit": "%",
+      "period": "Tháng 11/2026",
+      "data_status": "reference",
+      "source": "Ngân hàng Nhà nước (SBV)",
+      "note": "Tác động trực tiếp đến tăng trưởng thu nhập lãi của nhóm ngân hàng (VCB)."
+    },
+    "sbv_refinancing_rate": {
+      "label": "Lãi suất Tái cấp vốn (SBV)",
+      "value": 4.5,
+      "unit": "%",
+      "period": "Hiện hành",
+      "data_status": "actual",
+      "source": "Ngân hàng Nhà nước (SBV)",
+      "note": "Mặt bằng lãi suất điều hành hỗ trợ tăng trưởng tín dụng."
     }
-  }
+  },
+  "economic_events": [
+    {
+      "date": "Hàng tháng (tuần đầu)",
+      "region": "VN",
+      "event": "Công bố PMI Sản xuất VN (S&P Global) & Dữ liệu vĩ mô GSO (CPI, IIP, Bán lẻ, XNK)",
+      "impact": "Cao"
+    },
+    {
+      "date": "Định kỳ 6 tuần",
+      "region": "US",
+      "event": "Quyết định lãi suất FOMC (Fed) & Họp báo định hướng chính sách",
+      "impact": "Rất cao"
+    },
+    {
+      "date": "Hàng tháng (giữa & cuối tháng)",
+      "region": "US",
+      "event": "Công bố lạm phát US CPI và Core PCE",
+      "impact": "Cao"
+    },
+    {
+      "date": "Theo quý",
+      "region": "VN / US",
+      "event": "Mùa báo cáo kết quả kinh doanh quý của doanh nghiệp niêm yết",
+      "impact": "Cao"
+    }
+  ]
 }

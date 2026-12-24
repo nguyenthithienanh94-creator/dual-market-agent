@@ -76,10 +76,23 @@ copy .env.example .env
 pytest -v
 ```
 
-### Bước 6: Khởi chạy dashboard Streamlit
+### Bước 6: Khởi chạy giao diện **v3 Fintech Terminal (Khuyên dùng)**
+
+**Lần đầu build giao diện React (cần Node.js 18+):**
 ```bash
-streamlit run src/ui/app.py
+cd frontend
+npm install
+npm run build
+cd ..
 ```
+
+**Chạy ứng dụng bằng 1 lệnh duy nhất (Windows / macOS / Linux):**
+```bash
+python scripts/run_v3.py
+```
+Mở trình duyệt tại `http://127.0.0.1:8000` (FastAPI tự phục vụ cả REST API `/api/v1/*` lẫn giao diện React Terminal 7 trang: Market Overview, Stock Screener, Deep Analysis với biểu đồ TradingView, Macro Intelligence, Watchlist & Portfolio Simulator, Daily Opportunity Radar và AI Copilot 3 chế độ).
+
+*(Dự phòng — giao diện Streamlit v2 cũ vẫn giữ nguyên hoạt động song song: `streamlit run src/ui/app.py`.)*
 
 ---
 

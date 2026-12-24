@@ -1,8 +1,14 @@
-"""Grounded AI Copilot chat grounded in watchlist scores, technicals, and macro regime.
+"""Grounded 3-mode AI Research Copilot (Research / Beginner / Challenge).
 
-Uses `LLM_PROVIDER` (`mock` | `gemini` | `openai`).
-When `LLM_PROVIDER=mock`, API key is missing, or the provider call fails,
-falls back cleanly to a smart Vietnamese rule-based copilot response.
+Enforces strict guardrails:
+- LLM NEVER computes scores or fabricates missing metrics.
+- Reads ONLY pre-computed JSON from Python engines.
+- Separates Facts, Analysis, and Assumptions & Data Gaps clearly.
+- Supports 3 modes:
+  1. `research`: deep analytical synthesis grounded in fundamental/technical/macro JSON.
+  2. `beginner`: plain Vietnamese explanations of terms + practical analogies.
+  3. `challenge`: devil's advocate critiquing the thesis and highlighting invalidation triggers.
+- Falls back deterministically when `LLM_PROVIDER=mock` or API key is missing.
 """
 
 from __future__ import annotations
@@ -10,18 +16,37 @@ from __future__ import annotations
 import json
 import os
 import re
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 from src.engine.macro import MacroSnapshot
+from src.engine.screener import classify_valuation_band
 from src.engine.technicals import TechnicalSummary
 from src.models import DEFAULT_DISCLAIMER, ScoredAssetMemo
 
-_COPILOT_SYSTEM_PROMPT = (
-    "Bạn là trợ lý AI Copilot nghiên cứu chứng khoán Việt Nam & Quốc tế cho người mới. "
-    "CHỈ dùng đúng số liệu JSON được cung cấp (điểm cơ bản, cờ đỏ, tín hiệu kỹ thuật, vĩ mô). "
-    "TUYỆT ĐỐI KHÔNG bịa thêm số liệu cho các trường null, KHÔNG dự đoán giá chắc chắn "
-    "và KHÔNG ra lệnh Mua/Bán dứt khoát — luôn trình bày theo dạng góc nhìn tham khảo, "
-    "vùng theo dõi, rủi ro và điều kiện sai (invalidation trigger). Trả lời tiếng Việt ngắn gọn, rõ ràng."
+CopilotMode = Literal["research", "beginner", "challenge"]
+
+_MODE_INSTRUCTIONS: dict[str, str] = {
+    "research": (
+        "Chế độ RESEARCH MODE: Phân tích chuyên sâu, súc tích, kết hợp điểm cơ bản, "
+        "định giá tương đối, tín hiệu kỹ thuật và bối cảnh vĩ mô."
+    ),
+    "beginner": (
+        "Chế độ BEGINNER MODE: Giải thích bằng tiếng Việt đơn giản dễ hiểu cho người mới, "
+        "giải nghĩa các thuật ngữ như P/E, P/B, ROE, RSI, MA50 kèm ví dụ gần gũi."
+    ),
+    "challenge": (
+        "Chế độ CHALLENGE MODE (Phản biện): Đóng vai nhà phân tích phản biện, "
+        "tập trung tìm điểm yếu, cờ đỏ, rủi ro định giá, dữ liệu thiếu và các điều kiện khiến luận điểm sai."
+    ),
+}
+
+_BASE_SYSTEM_PROMPT = (
+    "Bạn là AI Research Copilot cho nền tảng nghiên cứu chứng khoán Việt Nam & Quốc tế. "
+    "CHỈ sử dụng số liệu trong JSON được cung cấp. TUYỆT ĐỐI KHÔNG tự tính lại điểm số, "
+    "KHÔNG bịa giá/P/E/ROE cho trường null, KHÔNG dự đoán giá chắc chắn và KHÔNG ra lệnh Mua/Bán. "
+    "Nếu thiếu dữ liệu phải nói rõ không có dữ liệu. "
+    "Luôn trình bày rõ 3 mục: **1. Facts (Dữ liệu thực tế)**, **2. Analysis (Phân tích)**, "
+    "**3. Assumptions & Gaps (Giả định, rủi ro & dữ liệu thiếu)**."
 )
 
 
@@ -31,8 +56,7 @@ def _extract_mentioned_symbols(
 ) -> list[str]:
     upper_q = question.upper()
     tokens = set(re.findall(r"[A-Z0-9]+", upper_q))
-    matched = [sym for sym in available_symbols if sym.upper() in tokens]
-    return matched
+    return [sym for sym in available_symbols if sym.upper() in tokens]
 
 
 def _build_context_payload(
@@ -46,22 +70,35 @@ def _build_context_payload(
     for m in selected:
         sym = m.snapshot.symbol
         tech = technicals_by_symbol.get(sym)
+        f = m.snapshot.fundamentals
+        e = m.snapshot.etf_metrics
         assets_ctx.append(
             {
                 "symbol": sym,
+                "name": m.snapshot.name,
                 "market": m.snapshot.market,
                 "currency": m.snapshot.currency,
                 "asset_type": m.snapshot.asset_type,
+                "sector": m.snapshot.sector,
                 "price": m.snapshot.price.current_price,
                 "score": m.total_score,
                 "research_status": m.research_status,
+                "valuation_band": classify_valuation_band(m),
                 "confidence_level": m.data_quality.confidence_level,
+                "completeness_ratio": m.data_quality.completeness_ratio,
                 "missing_fields": m.data_quality.missing_fields,
-                "red_flags": [rf.title for rf in m.red_flags],
+                "red_flags": [{"title": rf.title, "severity": rf.severity} for rf in m.red_flags],
+                "pe_ratio": f.pe_ratio if f else (e.pe_ratio if e else None),
+                "pb_ratio": f.pb_ratio if f else None,
+                "roe_pct": f.roe_pct if f else None,
+                "debt_to_equity": f.debt_to_equity if f else None,
+                "expense_ratio_pct": e.expense_ratio_pct if e else None,
                 "technical_signal": tech.signal_label if tech else "Thiếu dữ liệu",
                 "ma20": tech.ma20 if tech else None,
                 "ma50": tech.ma50 if tech else None,
+                "ma200": tech.ma200 if tech else None,
                 "rsi14": tech.rsi14 if tech else None,
+                "macd_hist": tech.macd_hist if tech else None,
                 "support_20d": tech.support_20d if tech else None,
                 "resistance_20d": tech.resistance_20d if tech else None,
             }
@@ -71,6 +108,8 @@ def _build_context_payload(
         "suggested_equity_pct": macro.suggested_equity_pct,
         "suggested_cash_pct": macro.suggested_cash_pct,
         "macro_summary": macro.summary,
+        "supporting_factors": macro.supporting_factors,
+        "pressure_factors": macro.pressure_factors,
         "assets": assets_ctx,
     }
 
@@ -86,74 +125,111 @@ def generate_rule_based_reply(
     memos: list[ScoredAssetMemo],
     technicals_by_symbol: dict[str, TechnicalSummary],
     macro: MacroSnapshot,
+    mode: CopilotMode = "research",
 ) -> str:
-    """Deterministic Vietnamese copilot answer grounded purely in computed data."""
+    """Deterministic Vietnamese copilot answer for Research, Beginner, or Challenge mode."""
     by_sym = {m.snapshot.symbol: m for m in memos}
     mentioned = _extract_mentioned_symbols(question, list(by_sym.keys()))
+    q_lower = question.lower()
 
-    lines: list[str] = [
-        f"**Bối cảnh vĩ mô hiện tại:** Market Regime **{macro.regime}** "
-        f"(tỷ trọng tham khảo: cổ phiếu **{macro.suggested_equity_pct}**, tiền mặt **{macro.suggested_cash_pct}**).",
-        "",
-    ]
-
-    if mentioned:
-        lines.append("**Phân tích các mã bạn hỏi (góc nhìn nghiên cứu tham khảo):**")
-        for sym in mentioned:
-            m = by_sym[sym]
-            s = m.snapshot
-            tech = technicals_by_symbol.get(sym)
-            sig = tech.signal_label if tech else "Thiếu dữ liệu"
-            rsi_txt = f"{tech.rsi14:.1f}" if (tech and tech.rsi14 is not None) else "N/A"
-            sr_txt = (
-                f"{_format_price(tech.support_20d, s.currency)} – {_format_price(tech.resistance_20d, s.currency)}"
-                if (tech and tech.support_20d is not None and tech.resistance_20d is not None)
-                else "N/A"
-            )
-            flags_txt = (
-                "; ".join(rf.title for rf in m.red_flags)
-                if m.red_flags
-                else "Chưa có cờ đỏ tự động"
-            )
-
-            # Balanced research guidance without buy/sell commands.
-            if m.data_quality.confidence_level == "low":
-                stance = "Chưa đủ độ tin cậy dữ liệu — ưu tiên bổ sung số liệu còn thiếu trước khi cân nhắc."
-            elif m.total_score >= 70 and tech and "Gãy xu hướng" not in sig and "Quá mua" not in sig:
-                stance = "Điểm cơ bản khá tốt và kỹ thuật chưa xấu — phù hợp đưa vào diện theo dõi ưu tiên quanh vùng hỗ trợ."
-            elif tech and "Gãy xu hướng" in sig:
-                stance = "Kỹ thuật đang suy yếu (dưới MA50) — ưu tiên quan sát thêm tín hiệu tạo nền, tránh vội vàng."
-            elif m.red_flags:
-                stance = "Đang có cờ đỏ rủi ro — nên đọc kỹ phần phản biện và chỉ theo dõi tỷ trọng nhỏ nếu phù hợp."
-            else:
-                stance = "Trạng thái trung tính — phù hợp theo dõi định kỳ theo kế hoạch cá nhân."
-
-            lines.append(
-                f"- **{sym}** (`{s.market}/{s.currency}` — giá `{_format_price(s.price.current_price, s.currency)}`):\n"
-                f"  - Điểm cơ bản: **{m.total_score:.1f}/100** (`{m.research_status}`, độ tin cậy: `{m.data_quality.confidence_level}`)\n"
-                f"  - Tín hiệu kỹ thuật: **{sig}** (RSI14: `{rsi_txt}` | vùng hỗ trợ–kháng cự 20p: `{sr_txt}`)\n"
-                f"  - Cờ đỏ: {flags_txt}\n"
-                f"  - Góc nhìn tham khảo: {stance}"
-            )
-    else:
-        top = sorted(memos, key=lambda x: x.total_score, reverse=True)[:3]
-        lines.append("**Top 3 mã điểm cơ bản cao nhất hiện tại trong watchlist:**")
-        for m in top:
-            tech = technicals_by_symbol.get(m.snapshot.symbol)
-            sig = tech.signal_label if tech else "Thiếu dữ liệu"
-            lines.append(
-                f"- **{m.snapshot.symbol}** ({m.snapshot.market}/{m.snapshot.currency}): "
-                f"**{m.total_score:.1f}/100** · `{sig}` · `{len(m.red_flags)}` cờ đỏ · tin cậy `{m.data_quality.confidence_level}`."
-            )
-        lines.append("")
-        lines.append(
-            "Gợi ý: Bạn có thể hỏi cụ thể tên mã, ví dụ: *\"Hôm nay nên theo dõi HPG, MWG thế nào?\"* "
-            "hoặc *\"So sánh rủi ro giữa VOO và QQQ\"*."
+    # Educational shortcut in Beginner Mode for conceptual questions without symbols.
+    if mode == "beginner" and not mentioned and any(
+        k in q_lower for k in ("p/e", "pe", "p/b", "pb", "roe", "rsi", "macd", "lãi suất")
+    ):
+        return (
+            "### 1. Facts (Khái niệm cốt lõi)\n"
+            "- **P/E**: Giá cổ phiếu chia cho lợi nhuận mỗi cổ phiếu (EPS). P/E cao nghĩa là thị trường kỳ vọng tăng trưởng cao, nhưng biên an toàn mỏng hơn.\n"
+            "- **P/B**: Giá cổ phiếu chia cho giá trị sổ sách (rất quan trọng với ngân hàng như VCB).\n"
+            "- **ROE**: Hiệu quả sinh lời trên vốn chủ sở hữu (trên 15% thường là doanh nghiệp dùng vốn tốt).\n"
+            "- **RSI(14) & MACD**: Chỉ báo động lượng kỹ thuật (RSI > 70 quá mua, < 30 quá bán; MACD > 0 cho thấy đà tăng chiếm ưu thế).\n"
+            "- **Lãi suất Mỹ (US10Y / Fed)**: Khi lãi suất Mỹ tăng mạnh, đồng USD (DXY) thường mạnh lên, tạo áp lực lên tỷ giá VND và mặt bằng định giá cổ phiếu.\n\n"
+            "### 2. Analysis (Cách áp dụng khi xem app)\n"
+            "- Không bao giờ chỉ nhìn 1 chỉ số đơn lẻ (ví dụ P/E rẻ nhưng doanh thu giảm và nợ vay cao).\n"
+            "- Hãy kết hợp cả **Điểm cơ bản**, **Cờ đỏ rủi ro** và **Bối cảnh vĩ mô (Market Regime)**.\n\n"
+            "### 3. Assumptions & Gaps\n"
+            "- Các ngưỡng trên là quy tắc tham khảo phổ biến, có thể khác nhau giữa từng ngành (ví dụ ngân hàng có cơ cấu nợ khác doanh nghiệp sản xuất).\n\n"
+            f"_{DEFAULT_DISCLAIMER}_"
         )
 
-    lines.append("")
-    lines.append(f"_{DEFAULT_DISCLAIMER}_")
-    return "\n".join(lines)
+    targets = [by_sym[s] for s in mentioned] if mentioned else sorted(memos, key=lambda x: x.total_score, reverse=True)[:3]
+
+    facts: list[str] = [
+        f"Bối cảnh vĩ mô: **Market Regime = {macro.regime}** (tỷ trọng cổ phiếu tham khảo `{macro.suggested_equity_pct}`, tiền mặt `{macro.suggested_cash_pct}`).",
+    ]
+    analysis: list[str] = []
+    assumptions: list[str] = []
+
+    for m in targets:
+        s = m.snapshot
+        tech = technicals_by_symbol.get(s.symbol)
+        sig = tech.signal_label if tech else "Thiếu dữ liệu"
+        rsi_txt = f"{tech.rsi14:.1f}" if (tech and tech.rsi14 is not None) else "N/A"
+        val_band = classify_valuation_band(m)
+        sr_txt = (
+            f"{_format_price(tech.support_20d, s.currency)} – {_format_price(tech.resistance_20d, s.currency)}"
+            if (tech and tech.support_20d is not None and tech.resistance_20d is not None)
+            else "Chưa có dữ liệu OHLCV"
+        )
+        facts.append(
+            f"**{s.symbol}** ({s.market}/{s.currency}, nguồn `{s.source}`): "
+            f"Giá `{_format_price(s.price.current_price, s.currency)}` · "
+            f"Điểm **{m.total_score:.1f}/100** (`{m.research_status}`) · "
+            f"Định giá `{val_band}` · Kỹ thuật `{sig}` (RSI14: `{rsi_txt}`) · "
+            f"`{len(m.red_flags)}` cờ đỏ · Độ tin cậy `{m.data_quality.confidence_level}`."
+        )
+
+        if mode == "challenge":
+            flags_str = (
+                "; ".join(f"{rf.title} ({rf.severity})" for rf in m.red_flags)
+                if m.red_flags
+                else "chưa có cờ đỏ tự động nhưng vẫn tiềm ẩn rủi ro chu kỳ/định giá"
+            )
+            analysis.append(
+                f"**Phản biện {s.symbol}**: Điểm yếu cần kiểm tra gồm {flags_str}. "
+                f"Vùng hỗ trợ–kháng cự 20 phiên: `{sr_txt}`. Nếu giá đóng cửa thủng hỗ trợ hoặc lợi nhuận quý tới chững lại, luận điểm tích cực hiện tại sẽ mất hiệu lực."
+            )
+        elif mode == "beginner":
+            analysis.append(
+                f"**Giải thích dễ hiểu cho {s.symbol}**: Hệ thống chấm **{m.total_score:.1f}/100** dựa trên sức khỏe tài chính, hiệu quả sinh lời, định giá (`{val_band}`) và thanh khoản. "
+                f"Về biểu đồ, mã đang ở trạng thái **{sig}** (vùng giá tham chiếu 20 phiên: `{sr_txt}`)."
+            )
+        else:
+            analysis.append(
+                f"**{s.symbol}**: Đạt **{m.total_score:.1f}/100** (`{val_band}`), kỹ thuật `{sig}` với vùng 20 phiên `{sr_txt}`. "
+                f"{'Có ' + str(len(m.red_flags)) + ' cờ đỏ cần rà soát trước khi nâng ưu tiên.' if m.red_flags else 'Chưa kích hoạt cờ đỏ tự động, phù hợp đưa vào danh sách theo dõi sâu.'}"
+            )
+
+        if m.data_quality.missing_fields:
+            assumptions.append(
+                f"**{s.symbol}** đang thiếu {len(m.data_quality.missing_fields)} trường (`{', '.join(m.data_quality.missing_fields[:4])}`) — hệ thống giữ nguyên `None` và hạ độ tin cậy xuống `{m.data_quality.confidence_level}`."
+            )
+
+    if not assumptions:
+        assumptions.append(
+            "Dữ liệu đầu vào phản ánh trạng thái tại thời điểm cập nhật gần nhất; không bao hàm tin tức đột biến chưa phản ánh vào báo cáo tài chính."
+        )
+
+    mode_title = {
+        "research": "Research Mode",
+        "beginner": "Beginner Mode",
+        "challenge": "Challenge Mode (Phản biện)",
+    }.get(mode, "Research Mode")
+
+    sections = [
+        f"**Chế độ:** `{mode_title}`",
+        "",
+        "### 1. Facts (Dữ liệu thực tế)",
+        *[f"- {x}" for x in facts],
+        "",
+        "### 2. Analysis (Phân tích)",
+        *[f"- {x}" for x in analysis],
+        "",
+        "### 3. Assumptions & Gaps (Giả định, rủi ro & dữ liệu thiếu)",
+        *[f"- {x}" for x in assumptions],
+        "",
+        f"_{DEFAULT_DISCLAIMER}_",
+    ]
+    return "\n".join(sections)
 
 
 def answer_copilot_question(
@@ -162,8 +238,10 @@ def answer_copilot_question(
     technicals_by_symbol: dict[str, TechnicalSummary],
     macro: MacroSnapshot,
     provider: Optional[str] = None,
+    mode: CopilotMode = "research",
 ) -> tuple[str, str]:
-    """Return `(answer_markdown, producer_label)` using LLM or rule-based fallback."""
+    """Return `(answer_markdown, producer_label)` using LLM or 3-mode rule-based fallback."""
+    norm_mode: CopilotMode = mode if mode in {"research", "beginner", "challenge"} else "research"
     selected_provider = (provider or os.getenv("LLM_PROVIDER", "mock")).strip().lower()
     mentioned = _extract_mentioned_symbols(question, [m.snapshot.symbol for m in memos])
     context_json = json.dumps(
@@ -171,6 +249,7 @@ def answer_copilot_question(
         ensure_ascii=False,
         indent=2,
     )
+    system_prompt = f"{_BASE_SYSTEM_PROMPT}\n{_MODE_INSTRUCTIONS[norm_mode]}"
     user_prompt = f"Câu hỏi người dùng: {question}\n\nDữ liệu JSON thực tế:\n{context_json}"
 
     if selected_provider == "gemini" and os.getenv("GEMINI_API_KEY", "").strip():
@@ -181,14 +260,16 @@ def answer_copilot_question(
             client = genai.Client(api_key=os.getenv("GEMINI_API_KEY", "").strip())
             resp = client.models.generate_content(
                 model=model_name,
-                contents=f"{_COPILOT_SYSTEM_PROMPT}\n\n{user_prompt}",
+                contents=f"{system_prompt}\n\n{user_prompt}",
             )
             if resp.text:
-                return resp.text.strip(), f"llm:{model_name}"
+                return resp.text.strip(), f"llm:{model_name}:{norm_mode}"
         except Exception:
             return (
-                generate_rule_based_reply(question, memos, technicals_by_symbol, macro),
-                "fallback:rule_based_after_gemini_error",
+                generate_rule_based_reply(
+                    question, memos, technicals_by_symbol, macro, mode=norm_mode
+                ),
+                f"fallback:rule_based_after_gemini_error:{norm_mode}",
             )
 
     if selected_provider == "openai" and os.getenv("OPENAI_API_KEY", "").strip():
@@ -200,20 +281,24 @@ def answer_copilot_question(
             resp = client.chat.completions.create(
                 model=model_name,
                 messages=[
-                    {"role": "system", "content": _COPILOT_SYSTEM_PROMPT},
+                    {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_prompt},
                 ],
             )
             content = (resp.choices[0].message.content or "").strip()
             if content:
-                return content, f"llm:{model_name}"
+                return content, f"llm:{model_name}:{norm_mode}"
         except Exception:
             return (
-                generate_rule_based_reply(question, memos, technicals_by_symbol, macro),
-                "fallback:rule_based_after_openai_error",
+                generate_rule_based_reply(
+                    question, memos, technicals_by_symbol, macro, mode=norm_mode
+                ),
+                f"fallback:rule_based_after_openai_error:{norm_mode}",
             )
 
     return (
-        generate_rule_based_reply(question, memos, technicals_by_symbol, macro),
+        generate_rule_based_reply(
+            question, memos, technicals_by_symbol, macro, mode=norm_mode
+        ),
         "fallback:rule_based",
     )

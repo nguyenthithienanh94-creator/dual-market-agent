@@ -1,13 +1,17 @@
-"""Local SQLite persistence for daily score snapshots and personal notes.
+"""Local SQLite persistence for score history, personal notes, filters, alerts, and portfolio.
 
 Uses `DB_PATH` from environment (default: `data/app.db`, ignored by `.gitignore`).
-Stores:
+Tables:
 - `score_history`: deterministic scoring snapshots keyed by `(run_date, symbol, market)`.
 - `user_notes`: personal research notes keyed by `(symbol, market)`.
+- `saved_filters`: reusable screener filter presets.
+- `watchlist_alerts`: personal watch price targets and alert conditions per `(symbol, market)`.
+- `portfolio_positions`: simulated portfolio positions per `(symbol, market)` (simulation only).
 """
 
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 from datetime import datetime, timezone
@@ -73,6 +77,41 @@ def init_db(db_path: Optional[Path | str] = None) -> Path:
                 symbol TEXT NOT NULL,
                 market TEXT NOT NULL,
                 note TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (symbol, market)
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS saved_filters (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL UNIQUE,
+                criteria_json TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS watchlist_alerts (
+                symbol TEXT NOT NULL,
+                market TEXT NOT NULL,
+                watch_price REAL,
+                condition_note TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (symbol, market)
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS portfolio_positions (
+                symbol TEXT NOT NULL,
+                market TEXT NOT NULL,
+                weight_pct REAL NOT NULL DEFAULT 0.0,
+                quantity REAL NOT NULL DEFAULT 0.0,
+                avg_cost REAL NOT NULL DEFAULT 0.0,
                 updated_at TEXT NOT NULL,
                 PRIMARY KEY (symbol, market)
             )
@@ -221,3 +260,193 @@ def get_user_note(
         "note": str(row["note"]),
         "updated_at": str(row["updated_at"]),
     }
+
+
+def list_all_user_notes(db_path: Optional[Path | str] = None) -> dict[tuple[str, str], dict[str, str]]:
+    path = init_db(db_path)
+    with _connect(path) as conn:
+        rows = conn.execute("SELECT symbol, market, note, updated_at FROM user_notes").fetchall()
+    return {
+        (str(r["symbol"]), str(r["market"])): {
+            "symbol": str(r["symbol"]),
+            "market": str(r["market"]),
+            "note": str(r["note"]),
+            "updated_at": str(r["updated_at"]),
+        }
+        for r in rows
+    }
+
+
+# --- Screener Saved Filters ---
+
+def save_screener_filter(
+    name: str,
+    criteria: dict[str, Any],
+    db_path: Optional[Path | str] = None,
+) -> dict[str, Any]:
+    path = init_db(db_path)
+    created_at = datetime.now(timezone.utc).isoformat()
+    clean_name = name.strip()
+    if not clean_name:
+        raise ValueError("Tên bộ lọc không được để trống.")
+    with _connect(path) as conn:
+        conn.execute(
+            """
+            INSERT INTO saved_filters (name, criteria_json, created_at)
+            VALUES (?, ?, ?)
+            ON CONFLICT(name) DO UPDATE SET
+                criteria_json = excluded.criteria_json,
+                created_at = excluded.created_at
+            """,
+            (clean_name, json.dumps(criteria, ensure_ascii=False), created_at),
+        )
+        row = conn.execute(
+            "SELECT id, name, criteria_json, created_at FROM saved_filters WHERE name = ?",
+            (clean_name,),
+        ).fetchone()
+    return {
+        "id": int(row["id"]),
+        "name": str(row["name"]),
+        "criteria": json.loads(row["criteria_json"]),
+        "created_at": str(row["created_at"]),
+    }
+
+
+def list_screener_filters(db_path: Optional[Path | str] = None) -> list[dict[str, Any]]:
+    path = init_db(db_path)
+    with _connect(path) as conn:
+        rows = conn.execute(
+            "SELECT id, name, criteria_json, created_at FROM saved_filters ORDER BY created_at DESC"
+        ).fetchall()
+    return [
+        {
+            "id": int(r["id"]),
+            "name": str(r["name"]),
+            "criteria": json.loads(r["criteria_json"]),
+            "created_at": str(r["created_at"]),
+        }
+        for r in rows
+    ]
+
+
+def delete_screener_filter(filter_id: int, db_path: Optional[Path | str] = None) -> bool:
+    path = init_db(db_path)
+    with _connect(path) as conn:
+        cur = conn.execute("DELETE FROM saved_filters WHERE id = ?", (int(filter_id),))
+        return cur.rowcount > 0
+
+
+# --- Watchlist Alerts ---
+
+def save_watchlist_alert(
+    symbol: str,
+    market: str,
+    watch_price: Optional[float],
+    condition_note: str,
+    db_path: Optional[Path | str] = None,
+) -> dict[str, Any]:
+    path = init_db(db_path)
+    updated_at = datetime.now(timezone.utc).isoformat()
+    sym = symbol.strip().upper()
+    mkt = market.strip().upper()
+    with _connect(path) as conn:
+        conn.execute(
+            """
+            INSERT INTO watchlist_alerts (symbol, market, watch_price, condition_note, updated_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(symbol, market) DO UPDATE SET
+                watch_price = excluded.watch_price,
+                condition_note = excluded.condition_note,
+                updated_at = excluded.updated_at
+            """,
+            (sym, mkt, watch_price, condition_note.strip(), updated_at),
+        )
+    return {
+        "symbol": sym,
+        "market": mkt,
+        "watch_price": watch_price,
+        "condition_note": condition_note.strip(),
+        "updated_at": updated_at,
+    }
+
+
+def list_watchlist_alerts(db_path: Optional[Path | str] = None) -> dict[tuple[str, str], dict[str, Any]]:
+    path = init_db(db_path)
+    with _connect(path) as conn:
+        rows = conn.execute(
+            "SELECT symbol, market, watch_price, condition_note, updated_at FROM watchlist_alerts"
+        ).fetchall()
+    return {
+        (str(r["symbol"]), str(r["market"])): {
+            "symbol": str(r["symbol"]),
+            "market": str(r["market"]),
+            "watch_price": float(r["watch_price"]) if r["watch_price"] is not None else None,
+            "condition_note": str(r["condition_note"]),
+            "updated_at": str(r["updated_at"]),
+        }
+        for r in rows
+    }
+
+
+# --- Simulated Portfolio Positions ---
+
+def save_portfolio_position(
+    symbol: str,
+    market: str,
+    weight_pct: float = 0.0,
+    quantity: float = 0.0,
+    avg_cost: float = 0.0,
+    db_path: Optional[Path | str] = None,
+) -> dict[str, Any]:
+    path = init_db(db_path)
+    updated_at = datetime.now(timezone.utc).isoformat()
+    sym = symbol.strip().upper()
+    mkt = market.strip().upper()
+    with _connect(path) as conn:
+        conn.execute(
+            """
+            INSERT INTO portfolio_positions (symbol, market, weight_pct, quantity, avg_cost, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(symbol, market) DO UPDATE SET
+                weight_pct = excluded.weight_pct,
+                quantity = excluded.quantity,
+                avg_cost = excluded.avg_cost,
+                updated_at = excluded.updated_at
+            """,
+            (sym, mkt, float(weight_pct), float(quantity), float(avg_cost), updated_at),
+        )
+    return {
+        "symbol": sym,
+        "market": mkt,
+        "weight_pct": float(weight_pct),
+        "quantity": float(quantity),
+        "avg_cost": float(avg_cost),
+        "updated_at": updated_at,
+    }
+
+
+def list_portfolio_positions(db_path: Optional[Path | str] = None) -> list[dict[str, Any]]:
+    path = init_db(db_path)
+    with _connect(path) as conn:
+        rows = conn.execute(
+            """
+            SELECT symbol, market, weight_pct, quantity, avg_cost, updated_at
+            FROM portfolio_positions
+            ORDER BY market, symbol
+            """
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def delete_portfolio_position(
+    symbol: str,
+    market: str,
+    db_path: Optional[Path | str] = None,
+) -> bool:
+    path = init_db(db_path)
+    with _connect(path) as conn:
+        cur = conn.execute(
+            "DELETE FROM portfolio_positions WHERE symbol = ? AND market = ?",
+            (symbol.strip().upper(), market.strip().upper()),
+        )
+        return cur.rowcount > 0
