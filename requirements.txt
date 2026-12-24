@@ -1,0 +1,17 @@
+# Core schema & validation
+pydantic>=2.7.0,<3.0.0
+python-dotenv>=1.0.1
+
+# Data & UI
+pandas>=2.2.0
+streamlit>=1.38.0
+
+# Optional LLM providers (used ONLY for narrative from pre-computed JSON)
+google-genai>=1.0.0
+openai>=1.40.0
+
+# Optional market data connectors (live mode)
+yfinance>=0.2.40
+
+# Testing
+pytest>=8.0.0

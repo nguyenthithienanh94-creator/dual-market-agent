@@ -1,0 +1,61 @@
+{
+  "schema_version": "1.0",
+  "engine_version": "0.1.0",
+  "stock_pillar_weights": {
+    "quality": 0.30,
+    "financial_health": 0.25,
+    "valuation": 0.25,
+    "liquidity_stability": 0.20
+  },
+  "etf_pillar_weights": {
+    "cost_efficiency": 0.35,
+    "liquidity_scale": 0.30,
+    "diversification_tracking": 0.20,
+    "valuation_yield": 0.15
+  },
+  "research_status_thresholds": {
+    "strong_watchlist": 75.0,
+    "monitor": 55.0,
+    "caution": 0.0,
+    "min_completeness_for_rating": 0.50
+  },
+  "confidence_rules": {
+    "high_min_completeness": 0.85,
+    "medium_min_completeness": 0.60,
+    "critical_fields_stock": [
+      "price.current_price",
+      "fundamentals.pe_ratio",
+      "fundamentals.roe_pct",
+      "fundamentals.debt_to_equity"
+    ],
+    "critical_fields_etf": [
+      "price.current_price",
+      "etf_metrics.expense_ratio_pct",
+      "etf_metrics.aum"
+    ]
+  },
+  "red_flag_thresholds": {
+    "stock": {
+      "high_pe_warning": 35.0,
+      "extreme_pe_critical": 60.0,
+      "negative_earnings_pe_below": 0.0,
+      "high_debt_to_equity_warning": 1.5,
+      "extreme_debt_to_equity_critical": 3.0,
+      "low_current_ratio_warning": 1.0,
+      "low_roe_warning_pct": 8.0,
+      "negative_revenue_growth_warning_pct": -5.0,
+      "deep_52w_drawdown_warning_pct": -30.0,
+      "high_beta_warning": 1.6
+    },
+    "etf": {
+      "high_expense_ratio_warning_pct": 0.50,
+      "extreme_expense_ratio_critical_pct": 1.00,
+      "high_tracking_error_warning_pct": 1.00,
+      "low_holdings_count_warning": 20
+    },
+    "market_liquidity_min_avg_daily_value": {
+      "VN": 5000000000.0,
+      "INTL": 5000000.0
+    }
+  }
+}

@@ -1,0 +1,97 @@
+{
+  "schema_version": "1.0",
+  "markets": {
+    "VN": {
+      "currency": "VND",
+      "allowed_exchanges": ["HOSE", "HNX", "UPCOM"],
+      "assets": [
+        {
+          "symbol": "FPT",
+          "name": "FPT Corporation",
+          "exchange": "HOSE",
+          "asset_type": "stock",
+          "sector": "Information Technology",
+          "user_note": "Theo dõi tăng trưởng mảng CNTT toàn cầu và biên lợi nhuận."
+        },
+        {
+          "symbol": "VCB",
+          "name": "Vietcombank",
+          "exchange": "HOSE",
+          "asset_type": "stock",
+          "sector": "Banking",
+          "user_note": "Ngân hàng đầu ngành, theo dõi chất lượng tài sản và định giá P/B."
+        },
+        {
+          "symbol": "HPG",
+          "name": "Hoa Phat Group",
+          "exchange": "HOSE",
+          "asset_type": "stock",
+          "sector": "Materials",
+          "user_note": "Cổ phiếu chu kỳ ngành thép, cần chú ý nợ vay và biên lợi nhuận gộp."
+        },
+        {
+          "symbol": "MWG",
+          "name": "Mobile World Investment",
+          "exchange": "HOSE",
+          "asset_type": "stock",
+          "sector": "Consumer Discretionary",
+          "user_note": "Theo dõi tiến độ phục hồi lợi nhuận mảng bán lẻ và Bách Hóa Xanh."
+        },
+        {
+          "symbol": "E1VFVN30",
+          "name": "DCVFMVN30 ETF",
+          "exchange": "HOSE",
+          "asset_type": "etf",
+          "sector": "Broad Market ETF",
+          "user_note": "ETF mô phỏng chỉ số VN30 cho danh mục cốt lõi dài hạn."
+        }
+      ]
+    },
+    "INTL": {
+      "currency": "USD",
+      "allowed_exchanges": ["NYSE", "NASDAQ", "AMEX", "ETF_US"],
+      "assets": [
+        {
+          "symbol": "VOO",
+          "name": "Vanguard S&P 500 ETF",
+          "exchange": "NYSE",
+          "asset_type": "etf",
+          "sector": "Broad Market ETF",
+          "user_note": "ETF S&P 500 chi phí thấp, theo dõi định giá chung thị trường Mỹ."
+        },
+        {
+          "symbol": "QQQ",
+          "name": "Invesco QQQ Trust",
+          "exchange": "NASDAQ",
+          "asset_type": "etf",
+          "sector": "Technology / Large-Cap Growth ETF",
+          "user_note": "ETF Nasdaq-100, chú ý mức độ tập trung vào nhóm công nghệ lớn."
+        },
+        {
+          "symbol": "AAPL",
+          "name": "Apple Inc.",
+          "exchange": "NASDAQ",
+          "asset_type": "stock",
+          "sector": "Information Technology",
+          "user_note": "Theo dõi tăng trưởng mảng dịch vụ và định giá P/E so với tốc độ tăng trưởng."
+        },
+        {
+          "symbol": "MSFT",
+          "name": "Microsoft Corporation",
+          "exchange": "NASDAQ",
+          "asset_type": "stock",
+          "sector": "Information Technology",
+          "user_note": "Theo dõi tăng trưởng Cloud/AI và biên dòng tiền tự do."
+        },
+        {
+          "symbol": "NVDA",
+          "name": "NVIDIA Corporation",
+          "exchange": "NASDAQ",
+          "asset_type": "stock",
+          "sector": "Semiconductors",
+          "user_note": "Tăng trưởng cao nhưng biến động mạnh, cần theo dõi rủi ro định giá và chu kỳ AI."
+        }
+      ]
+    }
+  }
+}
