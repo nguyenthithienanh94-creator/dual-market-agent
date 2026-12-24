@@ -21,7 +21,8 @@ from src.agent.memo_generator import (  # noqa: E402
     STATUS_LABELS_VI,
     attach_narrative,
 )
-from src.connectors.mock_data import load_mock_snapshots  # noqa: E402
+from src.connectors.base import classify_source_badge  # noqa: E402
+from src.connectors.loader import load_watchlist_snapshots  # noqa: E402
 from src.engine.scorer import load_scoring_weights, score_asset  # noqa: E402
 from src.models import DEFAULT_DISCLAIMER, ScoredAssetMemo  # noqa: E402
 
@@ -74,6 +75,8 @@ def _build_ranking_rows(
                 "Thị trường": s.market,
                 "Sàn": s.exchange,
                 "Loại": s.asset_type.upper(),
+                "Nguồn": classify_source_badge(s.source),
+                "Ngày dữ liệu": s.as_of.strftime("%Y-%m-%d"),
                 "Tiền tệ gốc": s.currency,
                 "Giá gốc": _format_native_price(price, s.currency),
                 "Quy đổi hiển thị": converted,
@@ -190,12 +193,19 @@ def main() -> None:
                 ),
             }
 
-        llm_provider = os.getenv("LLM_PROVIDER", "mock")
+        data_mode = os.getenv("DATA_MODE", "mock").strip().lower()
+        llm_provider = os.getenv("LLM_PROVIDER", "mock").strip().lower()
+        force_refresh = False
+        if data_mode in {"live", "auto"}:
+            force_refresh = st.button("Làm mới dữ liệu live (bỏ qua cache)")
         st.divider()
-        st.caption(f"Chế độ dữ liệu: `mock` · Narrative: `{llm_provider}`")
+        st.caption(f"Chế độ dữ liệu: `{data_mode}` · Narrative: `{llm_provider}`")
 
     # --- Load & score ---
-    snapshots = load_mock_snapshots()
+    snapshots = load_watchlist_snapshots(
+        data_mode=data_mode,
+        force_refresh=force_refresh,
+    )
     filtered_snapshots = [
         s
         for s in snapshots
@@ -276,11 +286,17 @@ def main() -> None:
         f"{selected_memo.total_score:.1f} / 100",
         help=STATUS_LABELS_VI.get(selected_memo.research_status),
     )
+    source_badge = classify_source_badge(s.source)
+    as_of_date = s.as_of.strftime("%Y-%m-%d")
     st.caption(
-        f"Lưu ý tỷ giá hiển thị: 1 USD = {fx_rate:,.0f} VND "
-        f"(nguồn: {FX_RATE_SOURCE}, ngày: {FX_RATE_AS_OF}). "
-        f"Nguồn dữ liệu mã: `{s.source}` · Cập nhật: `{s.as_of.strftime('%Y-%m-%d %H:%M UTC')}`."
+        f"Nguồn dữ liệu: **`{source_badge.upper()}`** (`{s.source}`) · "
+        f"Ngày cập nhật (`as_of_date`): **`{as_of_date}`** · "
+        f"Tỷ giá hiển thị: 1 USD = {fx_rate:,.0f} VND "
+        f"(nguồn: {FX_RATE_SOURCE}, ngày: {FX_RATE_AS_OF})."
     )
+    if selected_memo.data_quality.notes:
+        for note in selected_memo.data_quality.notes:
+            st.info(note)
 
     left, right = st.columns(2)
     with left:

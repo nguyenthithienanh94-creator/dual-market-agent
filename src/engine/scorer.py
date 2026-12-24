@@ -314,6 +314,9 @@ def score_asset(
     cfg = weights_config if weights_config is not None else load_scoring_weights()
     computed = compute_derived_metrics(snapshot)
     data_quality = assess_data_quality(snapshot, cfg.get("confidence_rules", {}))
+    if snapshot.data_quality.notes:
+        merged_notes = list(dict.fromkeys([*data_quality.notes, *snapshot.data_quality.notes]))
+        data_quality = data_quality.model_copy(update={"notes": merged_notes})
     red_flags = detect_red_flags(snapshot, computed, cfg)
 
     if snapshot.asset_type == "stock":
