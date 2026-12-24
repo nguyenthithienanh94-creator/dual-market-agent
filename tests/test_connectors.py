@@ -250,3 +250,51 @@ def test_classify_source_badge() -> None:
     assert classify_source_badge("live:yfinance") == "live"
     assert classify_source_badge("live:yfinance_vn") == "live"
     assert classify_source_badge("cached:live:yfinance") == "cached"
+
+
+def test_etf_percentage_fields_not_double_scaled() -> None:
+    voo_cfg = {
+        "symbol": "VOO",
+        "name": "Vanguard S&P 500 ETF",
+        "exchange": "NYSE",
+        "asset_type": "etf",
+        "sector": "Broad Market ETF",
+    }
+    # Modern yfinance shape: netExpenseRatio and dividendYield already in %.
+    snap_pct = fetch_intl_snapshot(
+        voo_cfg,
+        ticker_factory=lambda _: _FakeTicker(
+            {
+                "regularMarketPrice": 675.39,
+                "averageVolume": 5_000_000,
+                "netExpenseRatio": 0.03,
+                "dividendYield": 1.10,
+                "totalAssets": 1_700_000_000_000,
+                "trailingPE": 22.3,
+            }
+        ),
+    )
+    assert snap_pct.etf_metrics is not None
+    assert snap_pct.etf_metrics.expense_ratio_pct == 0.03
+    assert snap_pct.etf_metrics.dividend_yield_pct == 1.10
+    memo_pct = score_asset(snap_pct)
+    assert not any(
+        rf.code in {"HIGH_EXPENSE_RATIO", "EXTREME_EXPENSE_RATIO"}
+        for rf in memo_pct.red_flags
+    )
+
+    # Legacy decimal-ratio fields must still be converted to %.
+    snap_ratio = fetch_intl_snapshot(
+        voo_cfg,
+        ticker_factory=lambda _: _FakeTicker(
+            {
+                "regularMarketPrice": 675.39,
+                "annualReportExpenseRatio": 0.0003,
+                "trailingAnnualDividendYield": 0.011,
+            }
+        ),
+    )
+    assert snap_ratio.etf_metrics is not None
+    assert snap_ratio.etf_metrics.expense_ratio_pct == 0.03
+    assert snap_ratio.etf_metrics.dividend_yield_pct == 1.10
+

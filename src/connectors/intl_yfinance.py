@@ -90,12 +90,17 @@ def _map_yfinance_info(
     fundamentals: Optional[FundamentalMetrics] = None
     etf_metrics: Optional[EtfMetrics] = None
 
-    div_yield_raw = (
-        info.get("trailingAnnualDividendYield")
-        if info.get("trailingAnnualDividendYield") is not None
-        else info.get("dividendYield")
-    )
-    div_yield_pct = _non_negative_or_none(ratio_to_pct(div_yield_raw))
+    if info.get("trailingAnnualDividendYield") is not None:
+        div_yield_pct = _non_negative_or_none(
+            ratio_to_pct(info.get("trailingAnnualDividendYield"))
+        )
+    elif info.get("dividendYield") is not None:
+        # In current yfinance, `dividendYield` is already expressed in percent (e.g. 1.10 = 1.10%).
+        div_yield_pct = _non_negative_or_none(
+            to_optional_float(info.get("dividendYield"))
+        )
+    else:
+        div_yield_pct = None
 
     if asset_type == "stock":
         fundamentals = FundamentalMetrics(
@@ -112,15 +117,18 @@ def _map_yfinance_info(
             free_cash_flow=to_optional_float(info.get("freeCashflow")),
         )
     else:
-        expense_raw = (
-            info.get("netExpenseRatio")
-            if info.get("netExpenseRatio") is not None
-            else info.get("annualReportExpenseRatio")
-        )
-        # Yahoo reports annualReportExpenseRatio as decimal (0.0003 -> 0.03%)
-        # while newer netExpenseRatio may already be percentage if > 0.02?
-        # Keep strict None-preserving conversion: decimal ratio -> %.
-        expense_ratio_pct = _non_negative_or_none(ratio_to_pct(expense_raw))
+        if info.get("netExpenseRatio") is not None:
+            # In current yfinance, `netExpenseRatio` is already expressed in percent (e.g. 0.03 = 0.03%).
+            expense_ratio_pct = _non_negative_or_none(
+                to_optional_float(info.get("netExpenseRatio"))
+            )
+        elif info.get("annualReportExpenseRatio") is not None:
+            expense_ratio_pct = _non_negative_or_none(
+                ratio_to_pct(info.get("annualReportExpenseRatio"))
+            )
+        else:
+            expense_ratio_pct = None
+
         etf_metrics = EtfMetrics(
             expense_ratio_pct=expense_ratio_pct,
             aum=_non_negative_or_none(info.get("totalAssets")),
