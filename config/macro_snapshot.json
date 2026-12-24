@@ -1,0 +1,35 @@
+{
+  "schema_version": "1.0",
+  "as_of_date": "2026-12-24",
+  "source": "Cấu hình thủ công (người dùng có thể cập nhật trực tiếp theo kỳ công bố Tổng cục Thống kê / S&P Global)",
+  "vn_macro": {
+    "gdp_yoy_pct": {
+      "label": "GDP Việt Nam (YoY)",
+      "value": 6.8,
+      "unit": "%",
+      "period": "Q4/2026 (tham chiếu)",
+      "note": "Cập nhật theo số liệu GSO mới nhất."
+    },
+    "iip_yoy_pct": {
+      "label": "IIP — Chỉ số sản xuất CN (YoY)",
+      "value": 8.4,
+      "unit": "%",
+      "period": "Tháng 11/2026 (tham chiếu)",
+      "note": "Phản ánh đà sản xuất công nghiệp."
+    },
+    "pmi": {
+      "label": "PMI Sản xuất Việt Nam",
+      "value": 51.2,
+      "unit": "điểm",
+      "period": "Tháng 11/2026 (tham chiếu)",
+      "note": "Trên 50 cho thấy khu vực sản xuất mở rộng."
+    },
+    "cpi_yoy_pct": {
+      "label": "CPI Bình quân (YoY)",
+      "value": 3.4,
+      "unit": "%",
+      "period": "Tháng 11/2026 (tham chiếu)",
+      "note": "Trong vùng kiểm soát mục tiêu lạm phát."
+    }
+  }
+}
