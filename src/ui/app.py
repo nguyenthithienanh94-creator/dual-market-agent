@@ -25,6 +25,12 @@ from src.connectors.base import classify_source_badge  # noqa: E402
 from src.connectors.loader import load_watchlist_snapshots  # noqa: E402
 from src.engine.scorer import load_scoring_weights, score_asset  # noqa: E402
 from src.models import DEFAULT_DISCLAIMER, ScoredAssetMemo  # noqa: E402
+from src.storage.db import (  # noqa: E402
+    get_score_history,
+    get_user_note,
+    save_score_snapshots,
+    save_user_note,
+)
 
 load_dotenv(PROJECT_ROOT / ".env")
 
@@ -222,6 +228,10 @@ def main() -> None:
         cw = custom_stock_weights if snap.asset_type == "stock" else custom_etf_weights
         memos.append(score_asset(snap, weights_config=weights_cfg, custom_weights=cw))
 
+    # Only persist official default-weight runs (skip sandbox experiments).
+    if not use_sandbox:
+        save_score_snapshots(memos)
+
     # --- Summary metrics ---
     total_flags = sum(len(m.red_flags) for m in memos)
     low_conf_count = sum(1 for m in memos if m.data_quality.confidence_level != "high")
@@ -298,52 +308,112 @@ def main() -> None:
         for note in selected_memo.data_quality.notes:
             st.info(note)
 
-    left, right = st.columns(2)
-    with left:
-        st.markdown("**Điểm theo trụ cột**")
-        pillar_df = pd.DataFrame(
-            [
-                {
-                    "Trụ cột": p.pillar,
-                    "Điểm (0-100)": p.score,
-                    "Trọng số (%)": round(p.weight * 100, 1),
-                    "Đóng góp": p.weighted_points,
-                    "Thiếu chỉ số": ", ".join(p.missing_metrics) if p.missing_metrics else "Không",
-                }
-                for p in selected_memo.pillar_scores
-            ]
-        )
-        st.dataframe(pillar_df, use_container_width=True, hide_index=True)
+    tab_detail, tab_history = st.tabs(["Chi tiết & Nhận định", "Lịch sử điểm & Ghi chú"])
 
-        st.markdown("**Chất lượng dữ liệu (Data Quality)**")
-        dq = selected_memo.data_quality
-        st.write(
-            f"- Độ tin cậy: **{CONFIDENCE_LABELS_VI.get(dq.confidence_level, dq.confidence_level).upper()}** "
-            f"({dq.completeness_ratio * 100:.0f}% trường dữ liệu)"
-        )
-        if dq.missing_fields:
-            st.warning(f"Các trường thiếu (giữ nguyên `None`): {', '.join(dq.missing_fields)}")
+    with tab_detail:
+        left, right = st.columns(2)
+        with left:
+            st.markdown("**Điểm theo trụ cột**")
+            pillar_df = pd.DataFrame(
+                [
+                    {
+                        "Trụ cột": p.pillar,
+                        "Điểm (0-100)": p.score,
+                        "Trọng số (%)": round(p.weight * 100, 1),
+                        "Đóng góp": p.weighted_points,
+                        "Thiếu chỉ số": (
+                            ", ".join(p.missing_metrics) if p.missing_metrics else "Không"
+                        ),
+                    }
+                    for p in selected_memo.pillar_scores
+                ]
+            )
+            st.dataframe(pillar_df, use_container_width=True, hide_index=True)
+
+            st.markdown("**Chất lượng dữ liệu (Data Quality)**")
+            dq = selected_memo.data_quality
+            st.write(
+                f"- Độ tin cậy: **{CONFIDENCE_LABELS_VI.get(dq.confidence_level, dq.confidence_level).upper()}** "
+                f"({dq.completeness_ratio * 100:.0f}% trường dữ liệu)"
+            )
+            if dq.missing_fields:
+                st.warning(
+                    f"Các trường thiếu (giữ nguyên `None`): {', '.join(dq.missing_fields)}"
+                )
+            else:
+                st.success("Đầy đủ các trường dữ liệu chấm điểm.")
+
+        with right:
+            st.markdown("**Nhận định nghiên cứu (Research Narrative)**")
+            nar = selected_memo.narrative
+            if nar is not None:
+                st.write(nar.summary)
+                st.caption(f"Người tạo nhận định: `{nar.generated_by}`")
+                st.markdown("*Điểm tích cực (dựa trên số liệu đã tính):*")
+                for item in nar.bull_points:
+                    st.write(f"- {item}")
+                st.markdown("*Phản biện & rủi ro cần lưu ý:*")
+                for item in nar.bear_counterpoints:
+                    st.write(f"- {item}")
+                st.markdown("*Điều kiện sai (Invalidation triggers):*")
+                for item in nar.invalidation_triggers:
+                    st.write(f"- {item}")
+                st.markdown("*Câu hỏi cho người mới tự kiểm tra:*")
+                for item in nar.beginner_questions:
+                    st.write(f"- {item}")
+
+    with tab_history:
+        st.markdown(f"**Lịch sử điểm — {s.symbol} ({s.market})**")
+        history_rows = get_score_history(symbol=s.symbol, market=s.market)
+        if history_rows:
+            hist_df = pd.DataFrame(
+                [
+                    {
+                        "Ngày (run_date)": r["run_date"],
+                        "Điểm (0-100)": r["total_score"],
+                        "Trạng thái": STATUS_LABELS_VI.get(
+                            r["research_status"], r["research_status"]
+                        ),
+                        "Độ tin cậy": CONFIDENCE_LABELS_VI.get(
+                            r["confidence_level"], r["confidence_level"]
+                        ).capitalize(),
+                        "Hoàn thiện (%)": round(r["completeness_ratio"] * 100.0, 0),
+                        "Số cờ đỏ": r["red_flag_count"],
+                        "Nguồn": r["source"],
+                    }
+                    for r in history_rows
+                ]
+            )
+            st.dataframe(hist_df, use_container_width=True, hide_index=True)
+
+            if len(history_rows) >= 2:
+                chart_df = (
+                    pd.DataFrame(history_rows)[["run_date", "total_score"]]
+                    .sort_values("run_date")
+                    .set_index("run_date")
+                )
+                st.line_chart(chart_df)
         else:
-            st.success("Đầy đủ các trường dữ liệu chấm điểm.")
+            st.info(
+                "Chưa có lịch sử điểm cho mã này (chế độ Sandbox không ghi đè lịch sử chính thức)."
+            )
 
-    with right:
-        st.markdown("**Nhận định nghiên cứu (Research Narrative)**")
-        nar = selected_memo.narrative
-        if nar is not None:
-            st.write(nar.summary)
-            st.caption(f"Người tạo nhận định: `{nar.generated_by}`")
-            st.markdown("*Điểm tích cực (dựa trên số liệu đã tính):*")
-            for item in nar.bull_points:
-                st.write(f"- {item}")
-            st.markdown("*Phản biện & rủi ro cần lưu ý:*")
-            for item in nar.bear_counterpoints:
-                st.write(f"- {item}")
-            st.markdown("*Điều kiện sai (Invalidation triggers):*")
-            for item in nar.invalidation_triggers:
-                st.write(f"- {item}")
-            st.markdown("*Câu hỏi cho người mới tự kiểm tra:*")
-            for item in nar.beginner_questions:
-                st.write(f"- {item}")
+        st.divider()
+        st.markdown(f"**Ghi chú cá nhân — {s.symbol} ({s.market})**")
+        saved_note = get_user_note(symbol=s.symbol, market=s.market)
+        default_text = saved_note["note"] if saved_note is not None else (s.user_note or "")
+        note_text = st.text_area(
+            "Nội dung ghi chú nghiên cứu",
+            value=default_text,
+            height=120,
+            key=f"note_input_{s.market}_{s.symbol}",
+        )
+        if st.button("Lưu ghi chú", key=f"save_note_{s.market}_{s.symbol}"):
+            save_user_note(symbol=s.symbol, market=s.market, note=note_text.strip())
+            st.success(f"Đã lưu ghi chú cho {s.symbol} vào cơ sở dữ liệu cục bộ.")
+            saved_note = get_user_note(symbol=s.symbol, market=s.market)
+        if saved_note is not None:
+            st.caption(f"Cập nhật lần cuối: `{saved_note['updated_at']}`")
 
 
 if __name__ == "__main__":
