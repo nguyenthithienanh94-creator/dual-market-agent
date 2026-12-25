@@ -30,6 +30,13 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+# Guard against stale modules cached in sys.modules during Streamlit Cloud hot-reload
+_cached_db = sys.modules.get("src.storage.db")
+if _cached_db is not None and not hasattr(_cached_db, "list_news_articles"):
+    for _mod_name in list(sys.modules):
+        if _mod_name.startswith("src.") and _mod_name != "src.ui.app":
+            del sys.modules[_mod_name]
+
 from src.agent.copilot import CopilotMode, answer_copilot_question  # noqa: E402
 from src.agent.memo_generator import STATUS_LABELS_VI, attach_narrative  # noqa: E402
 from src.connectors.base import classify_source_badge, read_cached_snapshot, write_cached_snapshot  # noqa: E402
