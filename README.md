@@ -1,8 +1,8 @@
-# Dual-Market Watchlist Agent v3 — AI Stock Research Terminal
+# Dual-Market Intelligence & Stock Research Platform v4
 
-**Dual-Market Watchlist Agent v3** là nền tảng trợ lý nghiên cứu chứng khoán (**Watchlist & Research Copilot**) cho thị trường **Việt Nam** (HOSE/HNX/UPCOM — `VND`) và **Quốc tế / ETF** (US — `USD`) gồm đầy đủ **7 khu vực chuyên sâu**: Market Overview, Stock Screener, Deep Analysis (biểu đồ nến đa khung + 8 indicator), Macro Intelligence, Watchlist & Portfolio Simulator, Daily Opportunity Radar (6 nhóm) và AI Copilot (3 chế độ: Research / Beginner / Challenge).
+**Dual-Market Watchlist Agent v4** là nền tảng nghiên cứu và phát hiện cơ hội chứng khoán (**Market Universe + Macro & News Intelligence + Industry Dashboard + 3-Horizon Scoring + AI Discovery Radar**) cho thị trường **Việt Nam** (HOSE/HNX/UPCOM/ETF — `VND`) và **Quốc tế** (US NYSE/NASDAQ/ETF — `USD`) gồm **10 khu vực chuyên sâu** trên Streamlit Cloud & local.
 
-> **Lưu ý quan trọng:** Đây **không phải** công cụ dự đoán giá hay tự động ra lệnh Mua/Bán. Toàn bộ chỉ số, điểm số (0–100) và cờ đỏ (red flags) đều được tính toán **thuần bằng code Python** (`src/engine/`). Lớp LLM (`src/agent/`) **chỉ** đọc dữ liệu JSON đã tính sẵn để viết nhận định, phản biện và điều kiện sai (*invalidation trigger*).
+> **Lưu ý quan trọng:** Đây **không phải** công cụ dự đoán giá hay tự động ra lệnh Mua/Bán. Toàn bộ chỉ số, điểm 3 chân trời (Ngắn hạn / Trung hạn / Dài hạn) và cờ đỏ đều tính **thuần bằng code Python** (`src/engine/`). Lớp LLM (`src/agent/`) **chỉ** đọc JSON đã tính sẵn và phân biệt rõ `LIVE / DELAYED`, `CACHED`, `MOCK / DEMO`, `UNAVAILABLE`.
 
 ---
 

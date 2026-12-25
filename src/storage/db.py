@@ -1,12 +1,7 @@
-"""Local SQLite persistence for score history, personal notes, filters, alerts, and portfolio.
+"""Local SQLite persistence for v4: Universe, Multi-Watchlists, News, Score History, Notes, Alerts, Portfolio.
 
 Uses `DB_PATH` from environment (default: `data/app.db`, ignored by `.gitignore`).
-Tables:
-- `score_history`: deterministic scoring snapshots keyed by `(run_date, symbol, market)`.
-- `user_notes`: personal research notes keyed by `(symbol, market)`.
-- `saved_filters`: reusable screener filter presets.
-- `watchlist_alerts`: personal watch price targets and alert conditions per `(symbol, market)`.
-- `portfolio_positions`: simulated portfolio positions per `(symbol, market)` (simulation only).
+100% backwards-compatible with all v1/v2/v3 tables & function signatures.
 """
 
 from __future__ import annotations
@@ -43,8 +38,14 @@ def _connect(db_path: Optional[Path | str] = None) -> sqlite3.Connection:
     return conn
 
 
+def _ensure_column(conn: sqlite3.Connection, table: str, column: str, col_def: str) -> None:
+    cols = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+    if column not in cols:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {col_def}")
+
+
 def init_db(db_path: Optional[Path | str] = None) -> Path:
-    """Create SQLite schema tables if they do not exist and return DB path."""
+    """Create SQLite schema tables & indexes if they do not exist."""
     path = resolve_db_path(db_path)
     with _connect(path) as conn:
         conn.execute(
@@ -112,24 +113,105 @@ def init_db(db_path: Optional[Path | str] = None) -> Path:
                 weight_pct REAL NOT NULL DEFAULT 0.0,
                 quantity REAL NOT NULL DEFAULT 0.0,
                 avg_cost REAL NOT NULL DEFAULT 0.0,
+                buy_date TEXT NOT NULL DEFAULT '',
+                strategy TEXT NOT NULL DEFAULT 'Medium-term',
+                note TEXT NOT NULL DEFAULT '',
                 updated_at TEXT NOT NULL,
                 PRIMARY KEY (symbol, market)
             )
             """
         )
+        # Safe schema migration for existing v3 databases
+        _ensure_column(conn, "portfolio_positions", "buy_date", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "portfolio_positions", "strategy", "TEXT NOT NULL DEFAULT 'Medium-term'")
+        _ensure_column(conn, "portfolio_positions", "note", "TEXT NOT NULL DEFAULT ''")
+
+        # --- v4: Market Universe Database ---
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS market_universe (
+                symbol TEXT NOT NULL,
+                company_name TEXT NOT NULL,
+                exchange TEXT NOT NULL,
+                country TEXT NOT NULL,
+                market TEXT NOT NULL,
+                currency TEXT NOT NULL,
+                sector TEXT NOT NULL,
+                industry TEXT NOT NULL,
+                asset_type TEXT NOT NULL,
+                data_source TEXT NOT NULL,
+                last_updated TEXT NOT NULL,
+                PRIMARY KEY (symbol, market)
+            )
+            """
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_universe_market ON market_universe (market)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_universe_exchange ON market_universe (exchange)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_universe_sector ON market_universe (sector)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_universe_type ON market_universe (asset_type)")
+
+        # --- v4: Multiple Custom Watchlists ---
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS watchlists (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL UNIQUE,
+                description TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS watchlist_items (
+                watchlist_id INTEGER NOT NULL,
+                symbol TEXT NOT NULL,
+                market TEXT NOT NULL,
+                added_at TEXT NOT NULL,
+                PRIMARY KEY (watchlist_id, symbol, market),
+                FOREIGN KEY (watchlist_id) REFERENCES watchlists(id) ON DELETE CASCADE
+            )
+            """
+        )
+
+        # --- v4: News Intelligence Store ---
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS news_articles (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                url TEXT NOT NULL UNIQUE,
+                title TEXT NOT NULL,
+                source TEXT NOT NULL,
+                published_at TEXT NOT NULL,
+                event_date TEXT NOT NULL,
+                region TEXT NOT NULL,
+                affected_sectors TEXT NOT NULL,
+                affected_symbols TEXT NOT NULL,
+                summary TEXT NOT NULL,
+                sentiment TEXT NOT NULL,
+                importance TEXT NOT NULL,
+                horizon TEXT NOT NULL,
+                snippet_only INTEGER NOT NULL DEFAULT 1,
+                fetched_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_news_published ON news_articles (published_at DESC)"
+        )
     return path
 
+
+# --- Score History ---
 
 def save_score_snapshot(
     memo: ScoredAssetMemo,
     run_date: Optional[str] = None,
     db_path: Optional[Path | str] = None,
 ) -> None:
-    """Insert or update a single scored snapshot for `(run_date, symbol, market)`."""
     path = init_db(db_path)
     effective_date = run_date or memo.snapshot.as_of.strftime("%Y-%m-%d")
     recorded_at = datetime.now(timezone.utc).isoformat()
-
     with _connect(path) as conn:
         conn.execute(
             """
@@ -167,7 +249,6 @@ def save_score_snapshots(
     run_date: Optional[str] = None,
     db_path: Optional[Path | str] = None,
 ) -> int:
-    """Persist multiple scored snapshots; return number of snapshots saved."""
     count = 0
     for memo in memos:
         save_score_snapshot(memo, run_date=run_date, db_path=db_path)
@@ -181,7 +262,6 @@ def get_score_history(
     limit: int = 30,
     db_path: Optional[Path | str] = None,
 ) -> list[dict[str, Any]]:
-    """Return historical score snapshots ordered from newest to oldest `run_date`."""
     path = init_db(db_path)
     norm_symbol = symbol.strip().upper()
     with _connect(path) as conn:
@@ -214,13 +294,14 @@ def get_score_history(
     return [dict(r) for r in rows]
 
 
+# --- User Notes ---
+
 def save_user_note(
     symbol: str,
     market: str,
     note: str,
     db_path: Optional[Path | str] = None,
 ) -> None:
-    """Insert or update a personal research note for `(symbol, market)`."""
     path = init_db(db_path)
     updated_at = datetime.now(timezone.utc).isoformat()
     with _connect(path) as conn:
@@ -241,15 +322,10 @@ def get_user_note(
     market: str,
     db_path: Optional[Path | str] = None,
 ) -> Optional[dict[str, str]]:
-    """Fetch the latest personal research note for `(symbol, market)` if present."""
     path = init_db(db_path)
     with _connect(path) as conn:
         row = conn.execute(
-            """
-            SELECT symbol, market, note, updated_at
-            FROM user_notes
-            WHERE symbol = ? AND market = ?
-            """,
+            "SELECT symbol, market, note, updated_at FROM user_notes WHERE symbol = ? AND market = ?",
             (symbol.strip().upper(), market.strip().upper()),
         ).fetchone()
     if row is None:
@@ -396,6 +472,9 @@ def save_portfolio_position(
     weight_pct: float = 0.0,
     quantity: float = 0.0,
     avg_cost: float = 0.0,
+    buy_date: str = "",
+    strategy: str = "Medium-term",
+    note: str = "",
     db_path: Optional[Path | str] = None,
 ) -> dict[str, Any]:
     path = init_db(db_path)
@@ -405,15 +484,31 @@ def save_portfolio_position(
     with _connect(path) as conn:
         conn.execute(
             """
-            INSERT INTO portfolio_positions (symbol, market, weight_pct, quantity, avg_cost, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?)
+            INSERT INTO portfolio_positions (
+                symbol, market, weight_pct, quantity, avg_cost,
+                buy_date, strategy, note, updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(symbol, market) DO UPDATE SET
                 weight_pct = excluded.weight_pct,
                 quantity = excluded.quantity,
                 avg_cost = excluded.avg_cost,
+                buy_date = excluded.buy_date,
+                strategy = excluded.strategy,
+                note = excluded.note,
                 updated_at = excluded.updated_at
             """,
-            (sym, mkt, float(weight_pct), float(quantity), float(avg_cost), updated_at),
+            (
+                sym,
+                mkt,
+                float(weight_pct),
+                float(quantity),
+                float(avg_cost),
+                buy_date.strip(),
+                strategy.strip() or "Medium-term",
+                note.strip(),
+                updated_at,
+            ),
         )
     return {
         "symbol": sym,
@@ -421,6 +516,9 @@ def save_portfolio_position(
         "weight_pct": float(weight_pct),
         "quantity": float(quantity),
         "avg_cost": float(avg_cost),
+        "buy_date": buy_date.strip(),
+        "strategy": strategy.strip() or "Medium-term",
+        "note": note.strip(),
         "updated_at": updated_at,
     }
 
@@ -430,7 +528,8 @@ def list_portfolio_positions(db_path: Optional[Path | str] = None) -> list[dict[
     with _connect(path) as conn:
         rows = conn.execute(
             """
-            SELECT symbol, market, weight_pct, quantity, avg_cost, updated_at
+            SELECT symbol, market, weight_pct, quantity, avg_cost,
+                   buy_date, strategy, note, updated_at
             FROM portfolio_positions
             ORDER BY market, symbol
             """
@@ -450,3 +549,286 @@ def delete_portfolio_position(
             (symbol.strip().upper(), market.strip().upper()),
         )
         return cur.rowcount > 0
+
+
+# --- v4: Market Universe CRUD ---
+
+def upsert_universe_assets(
+    records: Iterable[dict[str, Any]],
+    db_path: Optional[Path | str] = None,
+) -> int:
+    path = init_db(db_path)
+    rows = [
+        (
+            str(r["symbol"]).strip().upper(),
+            str(r.get("company_name") or r["symbol"]).strip(),
+            str(r.get("exchange") or "OTHER").strip().upper(),
+            str(r.get("country") or ("VN" if r.get("market") == "VN" else "US")).strip().upper(),
+            str(r["market"]).strip().upper(),
+            str(r.get("currency") or ("VND" if r.get("market") == "VN" else "USD")).strip().upper(),
+            str(r.get("sector") or "General").strip(),
+            str(r.get("industry") or r.get("sector") or "General").strip(),
+            str(r.get("asset_type") or "stock").strip().lower(),
+            str(r.get("data_source") or "seed").strip(),
+            str(r.get("last_updated") or datetime.now(timezone.utc).strftime("%Y-%m-%d")),
+        )
+        for r in records
+    ]
+    if not rows:
+        return 0
+    with _connect(path) as conn:
+        conn.executemany(
+            """
+            INSERT INTO market_universe (
+                symbol, company_name, exchange, country, market, currency,
+                sector, industry, asset_type, data_source, last_updated
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(symbol, market) DO UPDATE SET
+                company_name = excluded.company_name,
+                exchange = excluded.exchange,
+                country = excluded.country,
+                currency = excluded.currency,
+                sector = CASE
+                    WHEN excluded.sector != 'General' THEN excluded.sector
+                    ELSE market_universe.sector
+                END,
+                industry = CASE
+                    WHEN excluded.industry != 'General' THEN excluded.industry
+                    ELSE market_universe.industry
+                END,
+                asset_type = excluded.asset_type,
+                data_source = excluded.data_source,
+                last_updated = excluded.last_updated
+            """,
+            rows,
+        )
+    return len(rows)
+
+
+def query_market_universe(
+    search: str = "",
+    market: str = "All",
+    exchange: str = "All",
+    sector: str = "All",
+    asset_type: str = "All",
+    limit: int = 100,
+    db_path: Optional[Path | str] = None,
+) -> list[dict[str, Any]]:
+    path = init_db(db_path)
+    clauses: list[str] = []
+    params: list[Any] = []
+    if market and market != "All":
+        clauses.append("market = ?")
+        params.append(market.upper())
+    if exchange and exchange != "All":
+        clauses.append("exchange = ?")
+        params.append(exchange.upper())
+    if sector and sector != "All":
+        clauses.append("sector = ?")
+        params.append(sector)
+    if asset_type and asset_type != "All":
+        clauses.append("asset_type = ?")
+        params.append(asset_type.lower())
+    if search.strip():
+        q = f"%{search.strip()}%"
+        clauses.append("(symbol LIKE ? OR company_name LIKE ? OR sector LIKE ? OR industry LIKE ?)")
+        params.extend([q, q, q, q])
+
+    where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    sql = f"""
+        SELECT symbol, company_name, exchange, country, market, currency,
+               sector, industry, asset_type, data_source, last_updated
+        FROM market_universe
+        {where_sql}
+        ORDER BY market DESC, symbol ASC
+        LIMIT ?
+    """
+    params.append(int(limit))
+    with _connect(path) as conn:
+        return [dict(r) for r in conn.execute(sql, params).fetchall()]
+
+
+def get_universe_stats(db_path: Optional[Path | str] = None) -> dict[str, Any]:
+    path = init_db(db_path)
+    with _connect(path) as conn:
+        total = int(conn.execute("SELECT COUNT(*) FROM market_universe").fetchone()[0])
+        by_market = {
+            str(r["market"]): int(r["cnt"])
+            for r in conn.execute(
+                "SELECT market, COUNT(*) AS cnt FROM market_universe GROUP BY market"
+            ).fetchall()
+        }
+        exchanges = [
+            str(r["exchange"])
+            for r in conn.execute("SELECT DISTINCT exchange FROM market_universe ORDER BY exchange").fetchall()
+        ]
+        sectors = [
+            str(r["sector"])
+            for r in conn.execute("SELECT DISTINCT sector FROM market_universe ORDER BY sector").fetchall()
+        ]
+    return {
+        "total": total,
+        "by_market": by_market,
+        "exchanges": exchanges,
+        "sectors": sectors,
+    }
+
+
+# --- v4: Multi-Watchlists ---
+
+def create_watchlist_group(
+    name: str,
+    description: str = "",
+    db_path: Optional[Path | str] = None,
+) -> dict[str, Any]:
+    path = init_db(db_path)
+    clean = name.strip()
+    if not clean:
+        raise ValueError("Tên watchlist không được để trống.")
+    created_at = datetime.now(timezone.utc).isoformat()
+    with _connect(path) as conn:
+        conn.execute(
+            """
+            INSERT INTO watchlists (name, description, created_at)
+            VALUES (?, ?, ?)
+            ON CONFLICT(name) DO UPDATE SET description = excluded.description
+            """,
+            (clean, description.strip(), created_at),
+        )
+        row = conn.execute(
+            "SELECT id, name, description, created_at FROM watchlists WHERE name = ?",
+            (clean,),
+        ).fetchone()
+    return dict(row)
+
+
+def list_watchlist_groups(db_path: Optional[Path | str] = None) -> list[dict[str, Any]]:
+    path = init_db(db_path)
+    with _connect(path) as conn:
+        groups = [
+            dict(r)
+            for r in conn.execute("SELECT id, name, description, created_at FROM watchlists ORDER BY id ASC").fetchall()
+        ]
+        for g in groups:
+            items = conn.execute(
+                "SELECT symbol, market, added_at FROM watchlist_items WHERE watchlist_id = ? ORDER BY market, symbol",
+                (g["id"],),
+            ).fetchall()
+            g["items"] = [dict(it) for it in items]
+    return groups
+
+
+def add_item_to_watchlist_group(
+    watchlist_id: int,
+    symbol: str,
+    market: str,
+    db_path: Optional[Path | str] = None,
+) -> None:
+    path = init_db(db_path)
+    added_at = datetime.now(timezone.utc).isoformat()
+    with _connect(path) as conn:
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO watchlist_items (watchlist_id, symbol, market, added_at)
+            VALUES (?, ?, ?, ?)
+            """,
+            (int(watchlist_id), symbol.strip().upper(), market.strip().upper(), added_at),
+        )
+
+
+def remove_item_from_watchlist_group(
+    watchlist_id: int,
+    symbol: str,
+    market: str,
+    db_path: Optional[Path | str] = None,
+) -> bool:
+    path = init_db(db_path)
+    with _connect(path) as conn:
+        cur = conn.execute(
+            "DELETE FROM watchlist_items WHERE watchlist_id = ? AND symbol = ? AND market = ?",
+            (int(watchlist_id), symbol.strip().upper(), market.strip().upper()),
+        )
+        return cur.rowcount > 0
+
+
+# --- v4: News Articles Store ---
+
+def save_news_articles(
+    articles: Iterable[dict[str, Any]],
+    db_path: Optional[Path | str] = None,
+) -> int:
+    path = init_db(db_path)
+    fetched_at = datetime.now(timezone.utc).isoformat()
+    rows = [
+        (
+            str(a["url"]),
+            str(a["title"]),
+            str(a["source"]),
+            str(a["published_at"]),
+            str(a.get("event_date") or a["published_at"][:10]),
+            str(a.get("region") or "Global"),
+            json.dumps(a.get("affected_sectors", []), ensure_ascii=False),
+            json.dumps(a.get("affected_symbols", []), ensure_ascii=False),
+            str(a.get("summary") or ""),
+            str(a.get("sentiment") or "neutral"),
+            str(a.get("importance") or "Trung bình"),
+            str(a.get("horizon") or "Ngắn hạn 1–4 tuần"),
+            1 if a.get("snippet_only", True) else 0,
+            fetched_at,
+        )
+        for a in articles
+        if a.get("url") and a.get("title")
+    ]
+    if not rows:
+        return 0
+    with _connect(path) as conn:
+        conn.executemany(
+            """
+            INSERT INTO news_articles (
+                url, title, source, published_at, event_date, region,
+                affected_sectors, affected_symbols, summary, sentiment,
+                importance, horizon, snippet_only, fetched_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(url) DO UPDATE SET
+                summary = excluded.summary,
+                sentiment = excluded.sentiment,
+                importance = excluded.importance,
+                fetched_at = excluded.fetched_at
+            """,
+            rows,
+        )
+    return len(rows)
+
+
+def list_news_articles(
+    region: str = "All",
+    sector: str = "All",
+    limit: int = 30,
+    db_path: Optional[Path | str] = None,
+) -> list[dict[str, Any]]:
+    path = init_db(db_path)
+    with _connect(path) as conn:
+        rows = conn.execute(
+            """
+            SELECT url, title, source, published_at, event_date, region,
+                   affected_sectors, affected_symbols, summary, sentiment,
+                   importance, horizon, snippet_only, fetched_at
+            FROM news_articles
+            ORDER BY published_at DESC
+            LIMIT 200
+            """
+        ).fetchall()
+    result: list[dict[str, Any]] = []
+    for r in rows:
+        item = dict(r)
+        item["affected_sectors"] = json.loads(item["affected_sectors"])
+        item["affected_symbols"] = json.loads(item["affected_symbols"])
+        item["snippet_only"] = bool(item["snippet_only"])
+        if region != "All" and item["region"] != region:
+            continue
+        if sector != "All" and sector not in item["affected_sectors"]:
+            continue
+        result.append(item)
+        if len(result) >= limit:
+            break
+    return result

@@ -70,10 +70,16 @@ class TechnicalSummary:
     resistance_20d: Optional[float]
     volume_ratio_20d: Optional[float]
     signal_label: str
+    ma100: Optional[float] = None
     ma200: Optional[float] = None
+    atr14: Optional[float] = None
     bb_upper: Optional[float] = None
     bb_lower: Optional[float] = None
     technical_score: Optional[float] = None
+    short_term_trend: str = "Thiếu dữ liệu"
+    medium_term_trend: str = "Thiếu dữ liệu"
+    long_term_trend: str = "Thiếu dữ liệu"
+    pattern_flag: Optional[str] = None
     explanations: list[dict[str, str]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
@@ -234,7 +240,20 @@ def add_technical_indicators(df: pd.DataFrame) -> pd.DataFrame:
     close = out["Close"]
     out["MA20"] = close.rolling(window=20, min_periods=20).mean()
     out["MA50"] = close.rolling(window=50, min_periods=50).mean()
+    out["MA100"] = close.rolling(window=100, min_periods=100).mean()
     out["MA200"] = close.rolling(window=200, min_periods=200).mean()
+
+    # ATR(14)
+    prev_close = close.shift(1)
+    tr = pd.concat(
+        [
+            out["High"] - out["Low"],
+            (out["High"] - prev_close).abs(),
+            (out["Low"] - prev_close).abs(),
+        ],
+        axis=1,
+    ).max(axis=1)
+    out["ATR14"] = tr.rolling(window=14, min_periods=14).mean()
 
     # Bollinger Bands (20, 2)
     std20 = close.rolling(window=20, min_periods=20).std()
@@ -431,7 +450,9 @@ def summarize_technicals(
     last_close = _opt_float(last.get("Close"), 2)
     ma20 = _opt_float(last.get("MA20"), 2)
     ma50 = _opt_float(last.get("MA50"), 2)
+    ma100 = _opt_float(last.get("MA100"), 2)
     ma200 = _opt_float(last.get("MA200"), 2)
+    atr14 = _opt_float(last.get("ATR14"), 2)
     bb_upper = _opt_float(last.get("BB_UPPER"), 2)
     bb_lower = _opt_float(last.get("BB_LOWER"), 2)
     rsi14 = _opt_float(last.get("RSI14"), 2)
@@ -441,6 +462,26 @@ def summarize_technicals(
     support_20d = _opt_float(last.get("SUPPORT_20D"), 2)
     resistance_20d = _opt_float(last.get("RESISTANCE_20D"), 2)
     volume_ratio_20d = _opt_float(last.get("VOLUME_RATIO_20D"), 2)
+
+    short_trend = (
+        "Tăng (trên MA20)" if (last_close is not None and ma20 is not None and last_close >= ma20)
+        else ("Giảm (dưới MA20)" if (last_close is not None and ma20 is not None) else "Thiếu dữ liệu")
+    )
+    med_trend = (
+        "Tăng (trên MA50)" if (last_close is not None and ma50 is not None and last_close >= ma50)
+        else ("Giảm (dưới MA50)" if (last_close is not None and ma50 is not None) else "Thiếu dữ liệu")
+    )
+    long_trend = (
+        "Tăng (trên MA200)" if (last_close is not None and ma200 is not None and last_close >= ma200)
+        else ("Giảm (dưới MA200)" if (last_close is not None and ma200 is not None) else "Thiếu dữ liệu")
+    )
+    pattern_flag: Optional[str] = None
+    if last_close is not None and resistance_20d is not None and volume_ratio_20d is not None:
+        if last_close >= resistance_20d * 0.99 and volume_ratio_20d >= 1.4:
+            pattern_flag = "Breakout"
+    if pattern_flag is None and last_close is not None and ma20 is not None and ma50 is not None:
+        if last_close >= ma50 and abs(last_close - ma20) / ma20 <= 0.025:
+            pattern_flag = "Pullback"
 
     signal = classify_technical_signal(
         last_close=last_close,
@@ -484,10 +525,16 @@ def summarize_technicals(
         resistance_20d=resistance_20d,
         volume_ratio_20d=volume_ratio_20d,
         signal_label=signal,
+        ma100=ma100,
         ma200=ma200,
+        atr14=atr14,
         bb_upper=bb_upper,
         bb_lower=bb_lower,
         technical_score=tech_score,
+        short_term_trend=short_trend,
+        medium_term_trend=med_trend,
+        long_term_trend=long_trend,
+        pattern_flag=pattern_flag,
         explanations=explanations,
     )
 

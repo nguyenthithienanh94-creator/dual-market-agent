@@ -26,14 +26,17 @@ DEFAULT_CACHE_DIR = PROJECT_ROOT / "data" / "raw"
 DEFAULT_TTL_DAYS = 1
 
 GLOBAL_BENCHMARKS: dict[str, dict[str, str]] = {
-    "VNINDEX": {"ticker": "^VNINDEX", "label": "VN-Index", "unit": "điểm"},
+    "VNINDEX": {"ticker": "E1VFVN30.VN", "label": "VN30 ETF Proxy (E1VFVN30)", "unit": "VND"},
     "SP500": {"ticker": "^GSPC", "label": "S&P 500", "unit": "điểm"},
     "NASDAQ": {"ticker": "^IXIC", "label": "Nasdaq Composite", "unit": "điểm"},
     "DOW": {"ticker": "^DJI", "label": "Dow Jones", "unit": "điểm"},
     "DXY": {"ticker": "DX-Y.NYB", "label": "DXY (US Dollar Index)", "unit": "điểm"},
     "US10Y": {"ticker": "^TNX", "label": "US 10Y Treasury Yield", "unit": "%"},
-    "VIX": {"ticker": "^VIX", "label": "VIX (Chỉ số biến động)", "unit": "điểm"},
+    "VIX": {"ticker": "^VIX", "label": "VIX (Biến động)", "unit": "điểm"},
     "USDVND": {"ticker": "USDVND=X", "label": "Tỷ giá USD/VND", "unit": "VND"},
+    "GOLD": {"ticker": "GC=F", "label": "Giá Vàng (Gold Futures)", "unit": "USD/oz"},
+    "OIL": {"ticker": "CL=F", "label": "Dầu thô WTI", "unit": "USD/bbl"},
+    "COPPER": {"ticker": "HG=F", "label": "Giá Đồng (Copper)", "unit": "USD/lb"},
 }
 
 BenchmarkFetcher = Callable[[str], dict[str, Any]]

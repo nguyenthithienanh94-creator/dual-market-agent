@@ -37,6 +37,7 @@ def build_deep_candlestick_chart(
     is_dark: bool = True,
     show_ma20: bool = True,
     show_ma50: bool = True,
+    show_ma100: bool = False,
     show_ma200: bool = True,
     show_bb: bool = False,
     show_sr: bool = True,
@@ -113,6 +114,17 @@ def build_deep_candlestick_chart(
                 y=df["MA50"],
                 name="MA50",
                 line=dict(color="#F59E0B", width=1.8),
+            ),
+            row=1,
+            col=1,
+        )
+    if show_ma100 and "MA100" in df.columns and df["MA100"].notna().any():
+        fig.add_trace(
+            go.Scatter(
+                x=df["Date"],
+                y=df["MA100"],
+                name="MA100",
+                line=dict(color="#06B6D4", width=1.6),
             ),
             row=1,
             col=1,
