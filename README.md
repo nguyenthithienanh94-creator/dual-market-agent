@@ -1,32 +1,36 @@
-# Dual-Market Watchlist Agent
+# Dual-Market Watchlist Agent v3 — AI Stock Research Terminal
 
-**Dual-Market Watchlist Agent** là trợ lý nghiên cứu (**Watchlist & Research Copilot**) giúp người mới theo dõi, chuẩn hóa và chấm điểm danh sách chứng khoán **Việt Nam** (HOSE/HNX/UPCOM — `VND`) và **Quốc tế / ETF** (US — `USD`) trên cùng một dashboard gọn nhẹ.
+**Dual-Market Watchlist Agent v3** là nền tảng trợ lý nghiên cứu chứng khoán (**Watchlist & Research Copilot**) cho thị trường **Việt Nam** (HOSE/HNX/UPCOM — `VND`) và **Quốc tế / ETF** (US — `USD`) gồm đầy đủ **7 khu vực chuyên sâu**: Market Overview, Stock Screener, Deep Analysis (biểu đồ nến đa khung + 8 indicator), Macro Intelligence, Watchlist & Portfolio Simulator, Daily Opportunity Radar (6 nhóm) và AI Copilot (3 chế độ: Research / Beginner / Challenge).
 
 > **Lưu ý quan trọng:** Đây **không phải** công cụ dự đoán giá hay tự động ra lệnh Mua/Bán. Toàn bộ chỉ số, điểm số (0–100) và cờ đỏ (red flags) đều được tính toán **thuần bằng code Python** (`src/engine/`). Lớp LLM (`src/agent/`) **chỉ** đọc dữ liệu JSON đã tính sẵn để viết nhận định, phản biện và điều kiện sai (*invalidation trigger*).
 
 ---
 
-## 1. Cấu trúc thư mục chính
+## 1. Cấu trúc thư mục chính (v3)
 
 ```text
 dual-market-agent/
+├── .streamlit/config.toml      # Giao diện Dark Fintech Terminal mặc định cho Streamlit Cloud
 ├── config/
 │   ├── watchlist.json          # Danh sách mã theo dõi, tách riêng markets.VN (VND) và markets.INTL (USD)
-│   └── scoring_weights.json    # Trọng số 0–100 tách riêng stock/etf, ngưỡng cờ đỏ và luật hạ độ tin cậy
+│   ├── scoring_weights.json    # Trọng số 0–100 tách riêng stock/etf, ngưỡng cờ đỏ và luật hạ độ tin cậy
+│   ├── macro_snapshot.json     # Chỉ số vĩ mô VN & Toàn cầu kèm ngày cập nhật & data_status
+│   └── glossary.json           # Từ điển thuật ngữ tài chính + ví dụ cho người mới (Learning Center)
 ├── data/
 │   ├── raw/                    # Cache JSON theo ngày từ live connector (TTL mặc định 1 ngày, bị gitignore)
 │   ├── processed/              # Dữ liệu sau xử lý (bị gitignore)
-│   └── app.db                  # SQLite cục bộ lưu lịch sử điểm và ghi chú cá nhân (tự tạo, bị gitignore)
+│   └── app.db                  # SQLite cục bộ lưu lịch sử điểm, ghi chú, bộ lọc, cảnh báo, danh mục giả lập
 ├── src/
 │   ├── models.py               # Schema Pydantic v2 (AssetSnapshot, ScoredAssetMemo, DataQuality, ResearchNarrative)
-│   ├── connectors/             # Tải dữ liệu (mock, yfinance INTL, adapter VN, cache JSON, loader theo DATA_MODE)
-│   ├── engine/                 # Tính chỉ số, bắt cờ đỏ và chấm điểm thuần Python (không dùng LLM)
-│   ├── agent/                  # Sinh nhận định ResearchNarrative (Gemini/OpenAI + fallback rule-based)
-│   ├── storage/                # Lưu/đọc lịch sử điểm số và ghi chú cá nhân bằng SQLite
-│   └── ui/                     # Dashboard Streamlit 1 trang (bộ lọc, bảng xếp hạng, cờ đỏ, sandbox tỷ trọng)
-├── tests/                      # Unit tests pytest cho engine, connectors (offline mock) và storage (DB tạm)
-├── .env.example                # Mẫu cấu hình biến môi trường
-├── requirements.txt            # Danh sách thư viện Python
+│   ├── connectors/             # Tải dữ liệu (mock, yfinance INTL, adapter VN, cache JSON, loader, watchlist CRUD)
+│   ├── engine/                 # Tính điểm, kỹ thuật (MA20/50/200, BB, RSI, MACD), vĩ mô, screener, radar, portfolio
+│   ├── agent/                  # Research Narrative & AI Copilot 3 chế độ (Research / Beginner / Challenge)
+│   ├── storage/                # Lưu/đọc SQLite (lịch sử điểm, ghi chú, preset lọc, cảnh báo giá, danh mục giả lập)
+│   ├── api/                    # FastAPI REST API v3 (phục vụ bản React Terminal)
+│   └── ui/                     # Full v3 Fintech Terminal trên Streamlit (tự động deploy trên Streamlit Cloud)
+├── frontend/                   # Bản giao diện React + TypeScript + Tailwind + TradingView Lightweight Charts
+├── scripts/run_v3.py           # Khởi chạy bản FastAPI + React bằng 1 lệnh
+├── tests/                      # 32 unit tests pytest (offline 100%)
 └── README.md
 ```
 
